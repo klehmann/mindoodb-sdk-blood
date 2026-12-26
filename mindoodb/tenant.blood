@@ -1,0 +1,142 @@
+namespace mindoodb
+
+/// Some people, their devices and their databases, in a directory of this device. `dir` is a path, or in an app a name for a
+/// directory in its documents. It names the tenant everywhere, so it can be kept in a state.
+@derive(Eq, Show, std.Json)
+pub struct Tenant { pub dir: str }
+
+/// Protects the keys on this device.
+@derive(Eq)
+pub enum Password {
+    Text(str)
+    /// Only in an app: made there at the first start and kept in the keychain.
+    Keychain
+}
+priv fn Password.json(p: Password) -> str { match p { .Text(t) => q(t), .Keychain => "null" } }
+
+@derive(Copy, Eq, Show)
+pub enum Stage {
+    /// There is no such tenant here.
+    New
+    /// Asked to join, and nobody let this device in yet.
+    Waiting
+    /// It is here, and `open` comes next.
+    Closed
+    Open
+}
+@derive(Eq, Show, std.Json)
+pub struct Status {
+    /// See `at`.
+    pub stage: str = ""
+    /// For comparing, while it is waiting.
+    pub code: str = ""
+    /// After `request_to_join`, while it is waiting: the text for the device that lets this one in. It has no secrets.
+    pub request: str = ""
+    pub label: str = ""
+    /// This person may let others in.
+    pub admin: bool = false
+    /// Its address, empty if there is none.
+    pub server: str = ""
+}
+pub fn Status.at(s: Status) -> Stage {
+    if s.stage == "open" { .Open } else if s.stage == "waiting" { .Waiting } else if s.stage == "closed" { .Closed } else { .New }
+}
+
+/// Who is asked for a tenant. `name` is with an organization, such as `Anna Smith/Acme`.
+@derive(Eq)
+pub struct Joining { pub link: str, pub name: str, pub device: str }
+
+@derive(Eq, Show, std.Json)
+pub struct JoinRequest {
+    pub id: str
+    pub name: str
+    pub device: str
+    /// To compare with what their device shows. Not needed if `proven`.
+    pub code: str
+    /// It came through a link for this very person.
+    pub proven: bool = false
+    /// From somebody with the name of the person at this device: see `add_own_device`.
+    pub own_name: bool = false
+    /// Why it cannot be accepted. Empty if it can.
+    pub problems: Vec<str> = []
+}
+
+/// Another device of the same person.
+@derive(Eq, Show, std.Json)
+pub struct OwnDevice { pub id: str, pub label: str, pub code: str }
+
+/// A database that this device has something of. So many of its changes are not on the server yet.
+@derive(Eq, Show, std.Json)
+pub struct LocalDatabase { pub name: str, pub unsent: u64 }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Synced { pub received: u64 = 0, pub sent: u64 = 0 }
+
+pub fn tenant(dir: str) -> Tenant { Tenant { dir: dir.clone() } }
+
+fn Tenant.ask<T>(t: Tenant, method: str, more: str) -> Ask<T> { Ask { json: "{\"m\":\"$method\",\"tenant\":${q(t.dir)}$more}" } }
+
+pub fn Tenant.status(t: Tenant) -> Ask<Status> { t.ask("state", "") }
+/// Founds one, with this person as its administrator, and opens it.
+pub fn Tenant.create(t: Tenant, label: str, name: str, password: Password) -> Ask<Status> {
+    t.ask("create", ",\"label\":${q(label)},\"name\":${q(name)},\"password\":${password.json()}")
+}
+/// Fails if it is open already: `status` tells.
+pub fn Tenant.open(t: Tenant, password: Password) -> Ask<Status> { t.ask("open", ",\"password\":${password.json()}") }
+/// Then `enter`, until it is open.
+pub fn Tenant.join(t: Tenant, who: Joining, password: Password) -> Ask<Status> {
+    t.ask("join", ",\"link\":${q(who.link)},\"name\":${q(who.name)},\"device\":${q(who.device)},\"password\":${password.json()}")
+}
+/// Asks to be let in without a link. `status.request` is then a text for a device that can let this one in, to show as a QR
+/// code or to send: one of the same person (`add_own_device` there), or an administrator's (`read_request` there). Then
+/// `enter_at` with the address of the server.
+pub fn Tenant.request_to_join(t: Tenant, name: str, device: str, password: Password) -> Ask<Status> {
+    t.ask("request_to_join", ",\"name\":${q(name)},\"device\":${q(device)},\"password\":${password.json()}")
+}
+/// Still `.Waiting` as long as nobody let this device in. Every 15 seconds is enough: servers limit it.
+pub fn Tenant.enter(t: Tenant, password: Password) -> Ask<Status> { t.ask("enter", ",\"password\":${password.json()}") }
+/// After `request_to_join`. `server` is its address, or the answer of an administrator with another program, `mdb://join-response/…`.
+pub fn Tenant.enter_at(t: Tenant, server: str, password: Password) -> Ask<Status> {
+    t.ask("enter", ",\"server\":${q(server)},\"password\":${password.json()}")
+}
+pub fn Tenant.close(t: Tenant) -> Ask<Done> { t.ask("close", "") }
+
+/// Puts it on a server. `identity` is the identity file, its content, of somebody who may do that there.
+pub fn Tenant.publish(t: Tenant, url: str, identity: str, password: str) -> Ask<Status> {
+    t.ask("publish", ",\"url\":${q(url)},\"identity\":${q(identity)},\"identity_password\":${q(password)}")
+}
+/// What belongs behind `#` in a link for somebody who shall join.
+pub fn Tenant.invite(t: Tenant) -> Ask<str> { t.ask("invite", "") }
+/// The same for one person, such as `Ben Miller/Acme`. There is no code to compare: whoever has the link is taken for them.
+pub fn Tenant.invite_person(t: Tenant, name: str) -> Ask<str> { t.ask("invite", ",\"person\":${q(name)}") }
+pub fn Tenant.join_requests(t: Tenant) -> Ask<Vec<JoinRequest>> { t.ask("join_requests", "") }
+/// What `request_to_join` gave on another device. Compare the code, then `decide`.
+pub fn Tenant.read_request(t: Tenant, request: str) -> Ask<JoinRequest> { t.ask("read_request", ",\"request\":${q(request)}") }
+pub fn Tenant.decide(t: Tenant, id: str, accept: bool) -> Ask<Done> { t.ask("decide", ",\"id\":${q(id)},\"accept\":$accept") }
+
+/// Whether this device may add others of the same person. Administrators can take that right.
+pub fn Tenant.can_add_devices(t: Tenant) -> Ask<bool> { t.ask("can_add_devices", "") }
+/// Lets another device of the same person in, without an administrator, and gives it the keys. Whoever has that device can read
+/// all that this person can: take the request from its screen, or compare the code of `read_request` first.
+pub fn Tenant.add_own_device(t: Tenant, request: str) -> Ask<Done> { t.ask("add_own_device", ",\"request\":${q(request)}") }
+/// Those that were added with `add_own_device`.
+pub fn Tenant.own_devices(t: Tenant) -> Ask<Vec<OwnDevice>> { t.ask("own_devices", "") }
+/// From the next `sync` on it gets nothing any more. If it was stolen, an administrator has to remove it: it can add devices itself.
+pub fn Tenant.remove_own_device(t: Tenant, id: str) -> Ask<Done> { t.ask("remove_own_device", ",\"id\":${q(id)}") }
+
+/// The databases that this device has something of. There may be more on the server.
+pub fn Tenant.databases(t: Tenant) -> Ask<Vec<LocalDatabase>> { t.ask("databases", "") }
+/// Deletes a database from this device. It stays on the server and comes back when `sync` gets its name. Fails if there are
+/// changes that are not on the server, unless `unsent_too`: they are lost then.
+pub fn Tenant.delete_database(t: Tenant, name: str, unsent_too: bool) -> Ask<Done> {
+    t.ask("delete_database", ",\"name\":${q(name)},\"unsent_too\":$unsent_too")
+}
+/// Deletes all of the tenant from this device, also the keys. The server and others keep what they have, but this device has to
+/// join again. Fails if there are changes that are not on the server, or if this device has the only keys of the
+/// administrator, unless `anyway`.
+pub fn Tenant.delete_from_device(t: Tenant, anyway: bool) -> Ask<Done> { t.ask("delete_from_device", ",\"anyway\":$anyway") }
+
+/// With the server. Takes long the first time.
+pub fn Tenant.sync(t: Tenant, databases: Vec<str>) -> Ask<Synced> { t.ask("sync", ",\"dbs\":${std.json.encode(databases)}") }
+
+pub fn Tenant.database(t: Tenant, name: str) -> Database { Database { tenant: t.clone(), name: name.clone() } }

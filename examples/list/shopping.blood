@@ -1,0 +1,57 @@
+namespace shopping
+
+@derive(Eq, Show, std.Json)
+pub struct Item { pub title: str = "", pub done: bool = false, pub created: i64 = 0 }
+
+pub const NAME: str = "list"
+/// The scheme is the one in app.json. MindooDB only wants what comes after it.
+pub const INVITATION: str = "mindoolist://join/"
+
+priv fn items(t: mindoodb.Tenant) -> mindoodb.Database { t.database(NAME) }
+
+pub fn all(t: mindoodb.Tenant) -> mindoodb.Ask<mindoodb.Found<Item>> {
+    items(t).query<Item>(mindoodb.Query { sort_by: [mindoodb.Sort { field: "created" }] })
+}
+/// `.None` if there is nothing to add.
+pub fn add(t: mindoodb.Tenant, title: str, now: i64) -> Option<mindoodb.Ask<str>> {
+    let title = title.trim()
+    if title.is_empty() { return .None }
+    .Some(items(t).create(Item { title: title.clone(), created: now }))
+}
+/// Only `done`, so it goes together with a new title from somebody else.
+pub fn check(t: mindoodb.Tenant, id: str, done: bool) -> mindoodb.Ask<mindoodb.Done> {
+    let e = mindoodb.Edits.new()
+    e.set(mindoodb.at("done"), done)
+    items(t).edit(id, e)
+}
+/// Only what differs, so two people can change the same title.
+pub fn rename(t: mindoodb.Tenant, id: str, title: str) -> mindoodb.Ask<mindoodb.Done> {
+    let e = mindoodb.Edits.new()
+    e.write(mindoodb.at("title"), title)
+    items(t).edit(id, e)
+}
+pub fn remove(t: mindoodb.Tenant, id: str) -> mindoodb.Ask<mindoodb.Done> { items(t).delete(id) }
+
+pub fn sync(t: mindoodb.Tenant) -> mindoodb.Ask<mindoodb.Synced> { t.sync([NAME]) }
+pub fn changes(t: mindoodb.Tenant) -> str { items(t).changes() }
+pub fn watch(t: mindoodb.Tenant) -> mindoodb.Ask<u32> { items(t).watch() }
+
+pub fn person(name: str) -> str { "${name.trim()}/Shopping" }
+/// `cn=Ben/o=Shopping` is Ben.
+pub fn short(name: str) -> str {
+    let first = name.split("/")[0]
+    if first.starts_with("cn=") { first[3..first.len()].clone() } else { first.clone() }
+}
+pub fn link(code: str) -> str { "$INVITATION$code" }
+/// What MindooDB wants of a link, also if somebody pasted only that.
+pub fn code(link: str) -> str {
+    let link = link.trim()
+    if link.starts_with(INVITATION) { link[INVITATION.len()..link.len()].clone() } else { link.clone() }
+}
+
+pub fn status(s: mindoodb.Syncing, server: str) -> str {
+    if server.is_empty() { return "Only on this device" }
+    if s.offline { return "Offline, changes are kept here · ${s.why}" }
+    let now: str = if s.running { "Syncing" } else { "Synced" }
+    "$now · ${s.received} received, ${s.sent} sent"
+}

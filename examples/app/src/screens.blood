@@ -1,0 +1,118 @@
+namespace app
+
+pub fn problem(s: State, mut v: native.View<Msg>, k: Look) {
+    if s.problem.len() == 0 { return }
+    v.row("problem", native.Style { padding: 14.0, radius: 14.0, background: k.blood.fade(0.14), press_opacity: 0.6 }) { v =>
+        v.on_press(.Dismiss)
+        v.text("what", s.problem, native.Style { flex: 1.0, font_size: 15.0, line_height: 20.0, color: k.ink })
+    }
+}
+
+pub fn welcome(s: State, mut v: native.View<Msg>, k: Look) {
+    let top = v.env.top + 40.0
+    let bottom = v.env.bottom + 24.0
+    v.scroll("welcome", native.Style { flex: 1.0, background: k.paper, padding_x: 24.0, padding_top: top, padding_bottom: bottom, gap: 12.0 }) { v =>
+        v.text("title", "A shared list", k.title())
+        v.text("note", "It is on this phone, encrypted, and works without a connection.", k.note())
+        v.field("name", s.name, native.Field { placeholder: "Your name", capitalize: .Words, autocorrect: false, return_key: .Done, tint: k.blood }, native.Style { margin_top: 12.0, ..k.field() }) { move t => .Name(move t) }
+        problem(s, mut v, k)
+        if s.work is .Create || s.work is .Join {
+            v.spinner("wait", k.blood)
+        } else {
+            v.button("create", "Start a new list", .Create, k.button())
+            v.text("or", "Or join one with an invitation:", native.Style { margin_top: 20.0, ..k.note() })
+            v.field("link", s.link, native.Field { placeholder: "Link", capitalize: .None, autocorrect: false, keyboard: .Url, return_key: .Done, tint: k.blood }, k.field()) { move t => .Link(move t) }
+            v.button("join", "Ask to join", .Join, k.quiet())
+        }
+    }
+}
+
+pub fn waiting(s: State, mut v: native.View<Msg>, k: Look) {
+    v.col("waiting", native.Style { flex: 1.0, justify: .Center, background: k.paper, padding: 24.0, gap: 14.0 }) { v =>
+        v.text("title", "Nearly there", k.title())
+        v.text("note", "Read this code to whoever invited you. As soon as they let you in, the list is here.", k.note())
+        v.text("code", s.tenant.code, native.Style { font_size: 34.0, font: .Mono, weight: .Bold, color: k.blood, text_align: .Center, margin: 20.0 })
+        problem(s, mut v, k)
+        v.row("wait", native.Style { justify: .Center }) { v => v.spinner("wheel", k.blood) }
+    }
+}
+
+pub fn list_screens(s: State, mut v: native.View<Msg>, k: Look) {
+    v.stack("nav") { v =>
+        v.screen("list", native.Screen { title: s.tenant.label.clone(), right: if s.tenant.admin { "Share" } else { "" }, tint: k.blood, background: k.paper }) { v =>
+            v.on_right(.Share)
+            v.col("page", native.Style { flex: 1.0 }) { v =>
+                v.col("top", native.Style { padding_x: 16.0, padding_top: 8.0, padding_bottom: 10.0, gap: 10.0 }) { v =>
+                    v.text("sync", shopping.status(s.sync, s.tenant.server), native.Style { font_size: 13.0, color: if s.sync.offline { k.blood } else { k.soft }, tabular: true })
+                    problem(s, mut v, k)
+                    for r in s.requests { request(r, mut v, k) }
+                    v.field("new", s.title, native.Field { placeholder: "Add something", return_key: .Done, keep_focus: true, autocorrect: false, tint: k.blood }, k.field()) { move t => .Title(move t) }
+                    v.on_submit(.Add)
+                }
+                if s.items.is_empty() {
+                    v.text("empty", "Nothing on the list", native.Style { text_align: .Center, margin_top: 60.0, ..k.note() })
+                } else {
+                    let bottom = v.env.bottom + 16.0
+                    v.scroll("items", native.Style { flex: 1.0, padding_x: 16.0, padding_bottom: bottom, gap: 8.0 }) { v =>
+                        for item in s.items { row(item, mut v, k) }
+                    }
+                }
+            }
+        }
+        if s.sharing {
+            v.screen("share", native.Screen { title: "Share", presentation: .Sheet, tint: k.blood, background: k.paper }) { v =>
+                v.on_back(.Unshare)
+                share(s, mut v, k)
+            }
+        }
+    }
+}
+
+priv fn request(r: mindoodb.JoinRequest, mut v: native.View<Msg>, k: Look) {
+    v.col("request-${r.id}", native.Style { padding: 16.0, radius: 14.0, background: k.card, gap: 8.0 }) { v =>
+        v.text("who", "${shopping.short(r.name)} wants to join", native.Style { font_size: 17.0, weight: .Semibold, color: k.ink })
+        v.text("code", r.code, native.Style { font_size: 22.0, font: .Mono, weight: .Bold, color: k.blood })
+        v.text("note", "Let them in if their phone shows the same code.", k.note())
+        v.row("answers", native.Style { gap: 10.0 }) { v =>
+            v.button("yes", "Let in", .Decide(r.id.clone(), true), native.Style { flex: 1.0, ..k.button() })
+            v.button("no", "Refuse", .Decide(r.id.clone(), false), native.Style { flex: 1.0, ..k.quiet() })
+        }
+    }
+}
+
+priv fn row(item: mindoodb.Doc<shopping.Item>, mut v: native.View<Msg>, k: Look) {
+    v.row(item.id, native.Style { padding_x: 16.0, padding_y: 14.0, gap: 12.0, radius: 14.0, background: k.card }) { v =>
+        v.row("check", native.Style { flex: 1.0, gap: 12.0, press_opacity: 0.5 }) { v =>
+            v.on_press(.Toggle(item.id.clone(), !item.fields.done))
+            v.role(.Checkbox)
+            v.label(if item.fields.done { "${item.fields.title}, done" } else { item.fields.title.clone() })
+            v.col("box", native.Style { width: 24.0, height: 24.0, radius: 12.0, border_width: 2.0, border_color: if item.fields.done { k.blood } else { k.line }, background: if item.fields.done { k.blood } else { native.CLEAR }, justify: .Center }) { v =>
+                if item.fields.done { v.text("tick", "✓", native.Style { font_size: 14.0, weight: .Bold, color: native.WHITE, text_align: .Center }) }
+            }
+            v.text("title", item.fields.title, native.Style { flex: 1.0, font_size: 17.0, color: if item.fields.done { k.soft } else { k.ink }, line: if item.fields.done { .Through } else { .None } })
+        }
+        v.row("remove", native.Style { padding: 10.0, margin: -10.0, press_opacity: 0.5 }) { v =>
+            v.on_press(.Remove(item.id.clone()))
+            v.label("Delete ${item.fields.title}")
+            v.text("cross", "×", native.Style { font_size: 22.0, color: k.soft })
+        }
+    }
+}
+
+priv fn share(s: State, mut v: native.View<Msg>, k: Look) {
+    v.scroll("page", native.Style { padding: 24.0, gap: 12.0 }) { v =>
+        problem(s, mut v, k)
+        if s.work is .Publish || s.work is .Invite {
+            v.spinner("wait", k.blood)
+        } else if s.tenant.server.len() == 0 {
+            v.text("note", "The server passes on encrypted entries and cannot read them.", k.note())
+            v.field("server", s.server, native.Field { placeholder: "Address of the server", capitalize: .None, autocorrect: false, keyboard: .Url, tint: k.blood }, k.field()) { move t => .Server(move t) }
+            v.button("publish", "Put the list on the server", .Publish, k.button())
+        } else {
+            v.text("note", "Whoever opens this link can ask to join. You decide.", k.note())
+            v.text("link", s.invitation, native.Style { padding: 14.0, radius: 14.0, background: k.card, font_size: 13.0, font: .Mono, color: k.ink })
+            v.button("send", "Send the link", .Send, k.button())
+            v.button("again", "Make another", .Invite, k.quiet())
+        }
+    }
+}

@@ -1,0 +1,101 @@
+namespace app
+
+const NEW: str = r#"{"ok":{"stage":"new"}}"#
+const OPEN: str = r#"{"ok":{"stage":"open","label":"Shopping","admin":true}}"#
+const SHARED: str = r#"{"ok":{"stage":"open","label":"Shopping","admin":true,"server":"http://127.0.0.1:1978"}}"#
+const WAITING: str = r#"{"ok":{"stage":"waiting","code":"1234-5678"}}"#
+const TWO: str = r#"{"ok":{"rows":[{"docId":"a1","fields":{"title":"Milk","done":false,"created":1}},{"docId":"b2","fields":{"title":"Bread","done":true,"created":2}}]}}"#
+const NONE: str = r#"{"ok":{"rows":[]}}"#
+
+priv fn started(tenant: str) -> native.Test<State, Msg> {
+    let t = native.Test.open<State, Msg>(State {}, draw, on)
+    t.reply("mindoodb", 200, tenant)
+    t
+}
+
+test "the first start asks for a name and founds a tenant" {
+    let t = started(NEW)
+    t.tap("welcome/create")
+    assert t.app.state.work is .Idle
+    t.type_text("welcome/name", "Anna")
+    t.tap("welcome/create")
+    assert t.called("mindoodb", "ask") == home().create("Shopping", "Anna/Shopping", .Keychain).args()
+    t.reply("mindoodb", 200, OPEN)
+    t.reply("mindoodb", 200, NONE)
+    assert t.has("nav/list/page/empty")
+    assert t.text("nav/list/page/top/sync").starts_with("Only on this device")
+}
+
+test "a link opens the app and asks to join" {
+    let t = started(NEW)
+    t.open_link("mindoolist://join/s=a%2Fb&t=1")
+    t.type_text("welcome/name", "Ben")
+    t.tap("welcome/join")
+    assert t.called("mindoodb", "ask") == home().join(mindoodb.Joining { link: "s=a%2Fb&t=1", name: "Ben/Shopping", device: "iPhone of Ben" }, .Keychain).args()
+    t.reply("mindoodb", 200, WAITING)
+    assert t.text("waiting/code") == "1234-5678"
+    t.reply("mindoodb", 200, WAITING)
+    assert t.has("waiting")
+    t.wait(8100.0)
+    t.reply("mindoodb", 200, OPEN)
+    assert t.has("nav/list")
+}
+
+test "adding, checking and deleting go to the database, and the list follows it" {
+    let t = started(OPEN)
+    t.reply("mindoodb", 200, NONE)
+    t.type_text("nav/list/page/top/new", "  Milk ")
+    t.submit("nav/list/page/top/new")
+    assert t.called("mindoodb", "tell").contains(r#""fields":{"title":"Milk","done":false,"created":"#)
+    assert t.app.state.title == "" && t.app.state.items.is_empty()
+    t.emit("mindoodb", "changes", "")
+    t.reply("mindoodb", 200, TWO)
+    assert t.text("nav/list/page/items/a1/check/title") == "Milk"
+    assert !t.has("nav/list/page/items/a1/check/box/tick")
+    assert t.has("nav/list/page/items/b2/check/box/tick")
+    t.tap("nav/list/page/items/a1/check")
+    assert t.called("mindoodb", "tell") == shopping.check(home(), "a1", true).args()
+    t.tap("nav/list/page/items/b2/remove")
+    assert t.called("mindoodb", "tell") == shopping.remove(home(), "b2").args()
+}
+
+test "an empty title is not added" {
+    let t = started(OPEN)
+    t.type_text("nav/list/page/top/new", "   ")
+    t.submit("nav/list/page/top/new")
+    assert t.app.state.title == "   "
+}
+
+test "publishing makes a link right away" {
+    let t = native.Test.open<State, Msg>(State { sharing: true }, draw, on)
+    t.reply("mindoodb", 200, OPEN)
+    t.tap("nav/share/page/publish")
+    assert t.called("server-admin", "publish") == r#"["shopping","http://127.0.0.1:1978"]"#
+    t.reply("server-admin", 200, SHARED)
+    assert t.app.state.work is .Invite
+    assert t.app.state.sync.running
+}
+
+test "requests to join are shown, and yes lets them in" {
+    let s = State { requests: [mindoodb.JoinRequest { id: "r1", name: "cn=Ben/o=Shopping", device: "iPhone", code: "1234-5678" }] }
+    let t = native.Test.open<State, Msg>(s, draw, on)
+    t.reply("mindoodb", 200, SHARED)
+    assert t.text("nav/list/page/top/request-r1/code") == "1234-5678"
+    t.tap("nav/list/page/top/request-r1/answers/yes")
+    assert t.called("mindoodb", "tell") == home().decide("r1", true).args()
+    assert !t.has("nav/list/page/top/request-r1")
+}
+
+test "problems are shown and go away with a tap" {
+    let t = started(OPEN)
+    t.emit("mindoodb", "problems", "No such document")
+    assert t.text("nav/list/page/top/problem/what") == "No such document"
+    t.tap("nav/list/page/top/problem")
+    assert !t.has("nav/list/page/top/problem")
+}
+
+test "without the native module the app says so" {
+    let t = native.Test.open<State, Msg>(State {}, draw, on)
+    t.reply("mindoodb", 404, "mindoodb is not in this app")
+    assert t.text("opening/problem/what") == "mindoodb is not in this app"
+}

@@ -1,0 +1,13 @@
+/// `mindoodb_direct`: does what `mindoodb` asks, by the Rust library of MindooDB. For programs on a computer. The library is not
+/// in here: `get-library.sh` puts it into the folder `mindoodb-lib` of the program, whose own `package.blood` names that folder
+/// in `ffi: Ffi { macos: Link { lib_dirs: ["mindoodb-lib"] } }`.
+Package {
+    name: "mindoodb_direct"
+    version: "0.0.1"
+    caps: []
+    deps: [Dep { name: "mindoodb" }]
+    ffi: Ffi {
+        symbols: ["mdb_call", "mdb_take", "mdb_start", "mdb_next", "mdb_abi"]
+        macos: Link { libs: ["mdb_c"], frameworks: ["Security", "CoreFoundation"] }
+    }
+}

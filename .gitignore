@@ -1,0 +1,10 @@
+# the source of the core and what is built from it
+/.core/
+/.server/
+mindoodb-lib/
+target/
+.blood/
+/out/
+node_modules/
+*.log
+.DS_Store

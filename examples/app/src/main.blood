@@ -1,0 +1,187 @@
+namespace app
+
+/// A directory in the documents of the app.
+priv fn home() -> mindoodb.Tenant { mindoodb.tenant("shopping") }
+
+@derive(Copy, Eq, std.Json)
+pub enum Work { Look, Open, Idle, Create, Join, Publish, Invite }
+
+@derive(Eq, std.Json)
+pub struct State {
+    pub work: Work = .Look
+    pub tenant: mindoodb.Status = mindoodb.Status {}
+    pub sync: mindoodb.Syncing = mindoodb.Syncing {}
+    pub items: Vec<mindoodb.Doc<shopping.Item>> = []
+    /// Another look at the items is needed. The number makes it a new call.
+    pub looks: u64 = 0
+    pub requests: Vec<mindoodb.JoinRequest> = []
+    pub problem: str = ""
+    pub name: str = ""
+    pub link: str = ""
+    pub title: str = ""
+    pub sharing: bool = false
+    pub server: str = "http://127.0.0.1:1978"
+    pub invitation: str = ""
+    pub tries: u64 = 0
+}
+
+pub enum Msg {
+    Status(std.Result<mindoodb.Status, mindoodb.Failed>)
+    /// A try to enter while nobody let this device in fails without a word.
+    Entered(std.Result<mindoodb.Status, mindoodb.Failed>)
+    Invited(std.Result<str, mindoodb.Failed>)
+    Items(std.Result<mindoodb.Found<shopping.Item>, mindoodb.Failed>)
+    Requests(std.Result<Vec<mindoodb.JoinRequest>, mindoodb.Failed>)
+    Synced(std.Result<mindoodb.Synced, mindoodb.Failed>)
+    Problem(str)
+    Changed
+    Sync
+    Name(str)
+    Link(str)
+    Title(str)
+    Server(str)
+    Opened(str)
+    Create
+    Join
+    Try
+    Add
+    Toggle(str, bool)
+    Remove(str)
+    Share
+    Unshare
+    Publish
+    Invite
+    Send
+    Decide(str, bool)
+    Dismiss
+}
+
+priv fn State.enters(mut s: State, move now: mindoodb.Status) {
+    s.work = match now.at() { .Closed => .Open, _ => .Idle }
+    if now.at() is .Open && !now.server.is_empty() { s.sync.want() }
+    s.tenant = move now
+    s.problem = ""
+}
+priv fn State.fails(mut s: State, move e: mindoodb.Failed) {
+    // Without knowing what is here it does not offer to start anew.
+    if !(s.work is .Look) { s.work = .Idle }
+    s.problem = e.why.clone()
+}
+/// What nobody waits for. If it fails, `problems` says why.
+priv fn tell<T>(mut cmds: native.Cmds<Msg>, ask: mindoodb.Ask<T>) { cmds.call(mindoodb.MODULE, "tell", ask.args()) }
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
+    match move msg {
+        .Status(r) => {
+            let publishing = s.work is .Publish
+            match move r { .Ok(now) => { s.enters(move now); if publishing { s.work = .Invite } }, .Err(e) => s.fails(move e) }
+        }
+        .Entered(r) => match move r { .Ok(now) => s.enters(move now), .Err(e) => { s.problem = e.why.clone() } }
+        .Invited(r) => match move r { .Ok(code) => { s.work = .Idle; s.invitation = shopping.link(code) }, .Err(e) => s.fails(move e) }
+        .Items(r) => match move r {
+            .Ok(found) => {
+                if !s.items.is_empty() { cmds.animate() }
+                s.items = move found.rows
+            }
+            .Err(e) => s.fails(move e)
+        }
+        .Requests(r) => match move r { .Ok(found) => { s.requests = move found }, .Err(_) => {} }
+        .Synced(r) => s.sync.done(r)
+        .Problem(what) => { s.problem = move what }
+        .Changed => { s.looks += 1; if !s.tenant.server.is_empty() { s.sync.want() } }
+        .Sync => { if !s.tenant.server.is_empty() { s.sync.want() } }
+        .Name(t) => { s.name = move t }
+        .Link(t) => { s.link = move t }
+        .Title(t) => { s.title = move t }
+        .Server(t) => { s.server = move t }
+        .Opened(url) => { if url.starts_with(shopping.INVITATION) { s.link = move url } }
+        .Create => { if !s.name.trim().is_empty() { s.work = .Create } }
+        .Join => { if !s.name.trim().is_empty() && !s.link.trim().is_empty() { s.work = .Join } }
+        .Try => { s.tries += 1 }
+        .Add => {
+            if shopping.add(home(), s.title, cmds.time()) is .Some(ask) {
+                tell(mut cmds, ask)
+                s.title = ""
+                cmds.haptic(.Light)
+            }
+        }
+        .Toggle(id, done) => {
+            tell(mut cmds, shopping.check(home(), id, done))
+            cmds.haptic(.Select)
+        }
+        .Remove(id) => tell(mut cmds, shopping.remove(home(), id))
+        .Share => {
+            s.sharing = true
+            if !s.tenant.server.is_empty() && s.invitation.is_empty() { s.work = .Invite }
+        }
+        .Unshare => { s.sharing = false }
+        .Publish => { s.work = .Publish }
+        .Invite => { s.work = .Invite }
+        .Send => cmds.share(s.invitation)
+        .Decide(id, yes) => {
+            tell(mut cmds, home().decide(id, yes))
+            s.requests = []
+        }
+        .Dismiss => { s.problem = "" }
+    }
+}
+
+/// Hands a question to MindooDB for as long as this is drawn.
+priv fn ask<T: std.Json>(mut v: native.View<Msg>, key: str, what: mindoodb.Ask<T>, send: |move std.Result<T, mindoodb.Failed>| -> Msg) {
+    v.call(key, mindoodb.MODULE, "ask", what.args()) { move r => send(what.answer(r.ok, r.body)) }
+}
+
+/// What is running. It starts when it is drawn.
+priv fn tasks(s: State, mut v: native.View<Msg>) {
+    match s.work {
+        .Look => ask(mut v, "look", home().status()) { move r => .Status(move r) }
+        .Open => ask(mut v, "open", home().open(.Keychain)) { move r => .Status(move r) }
+        .Create => ask(mut v, "create", home().create("Shopping", shopping.person(s.name), .Keychain)) { move r => .Status(move r) }
+        .Join => {
+            let who = mindoodb.Joining { link: shopping.code(s.link), name: shopping.person(s.name), device: "iPhone of ${s.name.trim()}" }
+            ask(mut v, "join", home().join(who, .Keychain)) { move r => .Status(move r) }
+        }
+        .Publish => v.call("publish", "server-admin", "publish", "[${std.json.encode(home().dir)},${std.json.encode(s.server.trim())}]") { move r => .Status(home().status().answer(r.ok, r.body)) }
+        .Invite => ask(mut v, "invite", home().invite()) { move r => .Invited(move r) }
+        .Idle => {}
+    }
+    v.on_link { move url => .Opened(move url) }
+    v.listen("problems", mindoodb.MODULE, "problems", "[]") { move r => .Problem(move r.body) }
+    match s.tenant.at() {
+        .Waiting => {
+            v.every("again", 8000.0, .Try)
+            ask(mut v, "enter-${s.tries}", home().enter(.Keychain)) { move r => .Entered(move r) }
+        }
+        .Open => {
+            v.listen("changes", mindoodb.MODULE, "changes", shopping.changes(home())) { move _ => .Changed }
+            ask(mut v, "items-${s.looks}", shopping.all(home())) { move r => .Items(move r) }
+            if !s.tenant.server.is_empty() { online(s, mut v) }
+        }
+        _ => {}
+    }
+}
+priv fn online(s: State, mut v: native.View<Msg>) {
+    v.listen("server", mindoodb.MODULE, "changes", home().server_changes()) { move _ => .Sync }
+    if s.sync.running { ask(mut v, "sync-${s.sync.turn}", shopping.sync(home())) { move r => .Synced(move r) } }
+    else if s.sync.offline { v.after("retry-${s.sync.turn}", 5000.0, .Sync) }
+    if s.tenant.admin {
+        v.every("ask", 3000.0, .Try)
+        ask(mut v, "requests-${s.tries}", home().join_requests()) { move r => .Requests(move r) }
+    }
+}
+
+pub fn draw(s: State, mut v: native.View<Msg>) {
+    tasks(s, mut v)
+    let look = Look.of(v.env.dark)
+    match s.tenant.at() {
+        .Open => list_screens(s, mut v, look)
+        .Waiting => waiting(s, mut v, look)
+        .New => if s.work is .Look { opening(s, mut v, look) } else { welcome(s, mut v, look) }
+        .Closed => opening(s, mut v, look)
+    }
+}
+priv fn opening(s: State, mut v: native.View<Msg>, look: Look) {
+    v.col("opening", native.Style { flex: 1.0, justify: .Center, background: look.paper, padding: 24.0 }) { v =>
+        if s.problem.is_empty() { v.spinner("wait", look.blood) } else { problem(s, mut v, look) }
+    }
+}

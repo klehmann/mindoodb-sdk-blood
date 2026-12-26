@@ -1,0 +1,35 @@
+namespace mindoodb
+
+test "steps name places inside of a document" {
+    let e = Edits.new()
+    e.set(at("rows").item(2).key("a\"b"), 7u64)
+    e.append(at("tags"), "red")
+    assert e.steps() == "[{\"do\":\"set\",\"field\":[\"rows\",2,\"a\\\"b\"],\"value\":7},{\"do\":\"insert\",\"field\":[\"tags\"],\"values\":[\"red\"]}]"
+}
+
+test "answers are read into the type of the question" {
+    let ask = tenant("a\"b").sync(["x"])
+    assert ask.args() == "[{\"m\":\"sync\",\"tenant\":\"a\\\"b\",\"dbs\":[\"x\"]}]"
+    assert ask.read("{\"ok\":{\"received\":2,\"sent\":1}}") == .Ok(Synced { received: 2, sent: 1 })
+    assert ask.read("{\"error\":\"no server\"}") == .Err(Failed { why: "no server" })
+    assert ask.read("nonsense").is_err()
+    assert ask.answer(false, "mindoodb.ask is not in this app").is_err()
+    assert tenant("a").close().read("{\"ok\":{}}") == .Ok(Done {})
+}
+
+test "one sync at a time, and once more for what came meanwhile" {
+    let s = Syncing {}
+    s.want()
+    assert s.running && s.turn == 1
+    s.want()
+    s.done(.Ok(Synced { sent: 1 }))
+    assert s.running && s.turn == 2 && s.sent == 1
+    s.done(.Ok(Synced {}))
+    assert !s.running
+    s.want()
+    s.done(.Err(Failed { why: "offline" }))
+    assert !s.running && s.offline
+    s.want()
+    s.done(.Ok(Synced { received: 3 }))
+    assert !s.running && !s.offline && s.received == 3 && s.turn == 4
+}

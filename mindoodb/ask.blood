@@ -1,0 +1,40 @@
+namespace mindoodb
+
+/// Something to be asked of MindooDB, with the answer a `T`. Making one does nothing yet.
+///
+/// - On a computer `mindoodb_direct.run(ask)` waits for the answer.
+/// - In a Blood Native app the answer is a message: `v.call(key, mindoodb.MODULE, "ask", ask.args()) { r => .Rows(ask.answer(r.ok, r.body)) }`.
+///   What needs no answer can go out in `on`: `cmds.call(mindoodb.MODULE, "tell", ask.args())`.
+@derive(Eq)
+pub struct Ask<T> { pub json: str }
+
+/// The name of the module in a Blood Native app.
+pub const MODULE: str = "mindoodb"
+
+/// What MindooDB says when something does not work.
+@derive(Eq, Show, std.Json)
+pub struct Failed { pub why: str }
+
+@derive(std.Json)
+struct Reply { @std.Json(raw) ok: str = "null", error: str = "" }
+
+/// The arguments for `v.call` and `cmds.call`.
+pub fn Ask.args<T>(a: Ask<T>) -> str { "[${a.json}]" }
+
+/// Reads what came back.
+pub fn Ask.read<T: std.Json>(a: Ask<T>, reply: str) -> std.Result<T, Failed> {
+    let r = std.json.decode<Reply>(reply) catch { e => return .Err(Failed { why: "MindooDB answered something strange: $e" }) }
+    if !r.error.is_empty() { return .Err(Failed { why: r.error }) }
+    .Ok(std.json.decode<T>(r.ok) catch { e => return .Err(Failed { why: "The answer is not what was expected: $e" }) })
+}
+
+/// The same for the `Reply` of Blood Native, which also tells when the module is not in the app.
+pub fn Ask.answer<T: std.Json>(a: Ask<T>, ok: bool, body: str) -> std.Result<T, Failed> {
+    if ok { a.read(body) } else { .Err(Failed { why: body.clone() }) }
+}
+
+/// The answer to what has none.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Done {}
+
+fn q(s: str) -> str { std.json.encode(s) }

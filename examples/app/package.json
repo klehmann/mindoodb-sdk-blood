@@ -1,0 +1,35 @@
+{
+  "name": "shopping-app",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start",
+    "ios": "expo run:ios",
+    "android": "expo run:android",
+    "web": "blood-native web",
+    "test": "blood-native test",
+    "doctor": "blood-native doctor"
+  },
+  "dependencies": {
+    "blood-native": "0.2.1",
+    "expo": "~58.1.0",
+    "expo-file-system": "~58.0.18",
+    "expo-haptics": "~58.0.8",
+    "expo-splash-screen": "~58.0.16",
+    "expo-system-ui": "~58.0.7",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-svg": "15.16.0",
+    "mindoodb-react-native": "git+https://github.com/klehmann/mindoodb-sdk-react-native.git#0.0.3",
+    "@ubjs/react-native": "0.31.0-8",
+    "expo-secure-store": "~58.0.0",
+    "mindoodb-blood-native": "git+https://github.com/klehmann/mindoodb-sdk-blood.git#0.0.1"
+  },
+  "private": true,
+  "blood-native": {
+    "app": "src",
+    "engine": "auto"
+  }
+}

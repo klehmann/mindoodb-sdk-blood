@@ -1,0 +1,106 @@
+namespace mindoodb
+
+/// Part of a filter: `mindoodb.all([mindoodb.greater("likes", 10u64), mindoodb.equal("state", "open")])`.
+@derive(Eq)
+pub struct Filter { priv json: str }
+
+priv fn operation(op: str, args: str) -> str { "{\"kind\":\"operation\",\"op\":\"$op\",\"args\":[$args]}" }
+priv fn compare<T: std.Json>(op: str, field: str, value: T) -> Filter {
+    Filter { json: operation(op, "{\"kind\":\"field\",\"path\":${q(field)}},{\"kind\":\"literal\",\"value\":${std.json.encode(value)}}") }
+}
+priv fn several(op: str, filters: Vec<Filter>) -> Filter {
+    let parts: Vec<str> = []
+    for f in filters { parts.push(f.json.clone()) }
+    Filter { json: operation(op, std.text.join(parts, ",")) }
+}
+/// `field` is a name, or a path of `Database.enable_fields`.
+pub fn equal<T: std.Json>(field: str, value: T) -> Filter { compare("eq", field, value) }
+pub fn not_equal<T: std.Json>(field: str, value: T) -> Filter { compare("neq", field, value) }
+pub fn less<T: std.Json>(field: str, value: T) -> Filter { compare("lt", field, value) }
+pub fn at_most<T: std.Json>(field: str, value: T) -> Filter { compare("lte", field, value) }
+pub fn greater<T: std.Json>(field: str, value: T) -> Filter { compare("gt", field, value) }
+pub fn at_least<T: std.Json>(field: str, value: T) -> Filter { compare("gte", field, value) }
+/// Upper and lower case are the same.
+pub fn contains(field: str, part: str) -> Filter { compare("contains", field, part) }
+pub fn starts_with(field: str, start: str) -> Filter { compare("startsWith", field, start) }
+pub fn all(filters: Vec<Filter>) -> Filter { several("and", filters) }
+pub fn any(filters: Vec<Filter>) -> Filter { several("or", filters) }
+pub fn Filter.not(f: Filter) -> Filter { Filter { json: operation("not", f.json) } }
+/// As JSON, for what is not here.
+pub fn filter(json: str) -> Filter { Filter { json: json.clone() } }
+
+@derive(Eq)
+pub struct Sort { pub field: str, pub descending: bool = false }
+
+/// All documents, unless it says otherwise. A page is `limit` and `offset`.
+@derive(Eq)
+pub struct Query {
+    pub filter: Option<Filter> = .None
+    pub sort_by: Vec<Sort> = []
+    /// Only documents with these words, after `Database.enable_search`.
+    pub text: str = ""
+    pub limit: Option<u64> = .None
+    pub offset: u64 = 0
+}
+priv fn direction(descending: bool) -> str { if descending { "descending" } else { "ascending" } }
+fn Query.json(query: Query) -> str {
+    let sorts: Vec<str> = []
+    for s in query.sort_by { sorts.push("{\"field\":${q(s.field)},\"direction\":\"${direction(s.descending)}\"}") }
+    let out: Vec<str> = ["\"sortBy\":[${std.text.join(sorts, ",")}]"]
+    if query.filter is .Some(f) { out.push("\"filter\":${f.json}") }
+    if !query.text.is_empty() { out.push("\"text\":{\"query\":${q(query.text)}}") }
+    if query.limit is .Some(n) { out.push("\"limit\":$n") }
+    if query.offset > 0 { out.push("\"offset\":${query.offset}") }
+    "{${std.text.join(out, ",")}}"
+}
+
+/// A column of a view shows the field with its name.
+@derive(Copy, Eq)
+pub enum Column { Shown, Sorted, SortedDown, Category, Sum }
+
+@derive(Eq)
+pub struct Design { pub columns: Vec<(str, Column)>, pub filter: Option<Filter> = .None }
+fn Design.json(d: Design) -> str {
+    let columns: Vec<str> = []
+    for (name, kind) in d.columns {
+        let more = match kind {
+            .Shown => ""
+            .Sorted => ",\"sorting\":\"ascending\""
+            .SortedDown => ",\"sorting\":\"descending\""
+            .Category => ",\"isCategory\":true,\"sorting\":\"ascending\""
+            .Sum => ",\"totalMode\":\"sum\""
+        }
+        columns.push("{\"name\":${q(name)}$more}")
+    }
+    let filter = if d.filter is .Some(f) { ",\"filter\":${f.json}" } else { "" }
+    "{\"columns\":[${std.text.join(columns, ",")}]$filter}"
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RowId { pub origin: str, pub id: str }
+
+@derive(Eq, std.Json)
+pub struct Page {
+    /// `Row.entry` of the categories somebody opened, or with `all_open` those they closed.
+    pub toggled: Vec<RowId> = []
+    @std.Json(rename: "allOpen") pub all_open: bool = false
+    pub count: u64 = 50
+    /// `Rows.next` of the page before.
+    pub after: Option<str> = .None
+}
+
+/// A category or a document. `T` has the columns.
+@derive(Eq, Show, std.Json)
+pub struct Row<T> {
+    priv origin: str
+    /// Of the document, or of the category.
+    pub id: str
+    @std.Json(rename: "isCategory") pub is_category: bool
+    @std.Json(rename: "isOpen") pub is_open: bool = false
+    pub level: u64
+    pub values: T
+    pub descendants: u64 = 0
+}
+pub fn Row.entry<T>(r: Row<T>) -> RowId { RowId { origin: r.origin.clone(), id: r.id.clone() } }
+@derive(Eq, Show, std.Json)
+pub struct Rows<T> { pub rows: Vec<Row<T>> = [], pub next: Option<str> = .None }

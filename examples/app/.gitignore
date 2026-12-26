@@ -1,0 +1,33 @@
+node_modules/
+
+# Expo
+.expo/
+dist/
+expo-env.d.ts
+
+# Blood
+.blood/
+.blood-native/
+workspace.blood
+
+# made by npx expo prebuild, run:ios and run:android
+/ios
+/android
+
+# keys
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.env*.local
+
+.DS_Store
+npm-debug.*
+
+# local server for trying, with throwaway keys
+/.server/
+
+# Both name the commit of this repository, so they cannot be in it.
+package-lock.json
+package.lock

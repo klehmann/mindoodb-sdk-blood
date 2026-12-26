@@ -1,0 +1,139 @@
+namespace shop
+
+const HELP: str = "shop DIR                       shows the list
+shop DIR new NAME              starts one
+shop DIR add TITLE | check N | rename N TITLE | remove N
+shop DIR share URL IDENTITY_FILE PASSWORD_FILE   puts it on a server and gives a link
+shop DIR join LINK NAME        asks to join a list
+shop DIR ask NAME              the same without a link, for another device of yours: gives a text for `let-in`
+shop DIR let-in TEXT           lets that device in, at one that has the list
+shop DIR enter URL             then opens the list there, from this server
+shop DIR databases | delete    what is on this device, and away with it
+shop DIR sync SECONDS          follows the server for a while and lets in who asks
+The password is in SHOP_PASSWORD."
+
+priv fn say(line: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$line\n") }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, mindoodb_direct.Library } {
+        try { run(std.os.args())?; 0 } catch {
+            mindoodb.Failed { why } => { say("failed: $why"); 1 }
+            std.sys.IoError { .. } => { say("failed: a file cannot be read"); 1 }
+            std.Overflow { .. } => { say("failed: that number is too large"); 1 }
+            std.Malformed => { say("failed: that is not a number or a text"); 1 }
+        }
+    }
+}
+
+priv fn run(args: Vec<str>) needs { mindoodb_direct.Library, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { mindoodb.Failed, std.sys.IoError, std.Malformed, std.Overflow } {
+    if args.is_empty() { say(HELP); return }
+    let t = mindoodb.tenant(args[0])
+    let what: str = if args.len() > 1 { args[1] } else { "list" }
+    let password = mindoodb.Password.Text(std.sys.Env.var("SHOP_PASSWORD") ?? "")
+    if what == "new" && args.len() == 3 {
+        let _ = mindoodb_direct.run(t.create("Shopping", shopping.person(args[2]), password))?
+        return
+    }
+    if what == "join" && args.len() == 4 {
+        let s = mindoodb_direct.run(t.join(mindoodb.Joining { link: shopping.code(args[2]), name: shopping.person(args[3]), device: "Terminal of ${args[3]}" }, password))?
+        say("code ${s.code}")
+        return
+    }
+    if what == "ask" && args.len() == 3 {
+        let s = mindoodb_direct.run(t.request_to_join(shopping.person(args[2]), "Another terminal of ${args[2]}", password))?
+        say(s.request)
+        return
+    }
+    let status = mindoodb_direct.run(t.status())?
+    let status = match status.at() {
+        .Waiting => mindoodb_direct.run(if what == "enter" && args.len() == 3 { t.enter_at(args[2], password) } else { t.enter(password) })?
+        .Closed => mindoodb_direct.run(t.open(password))?
+        _ => status
+    }
+    match status.at() {
+        .Open => {}
+        .Waiting => { say("nobody let you in yet, code ${status.code}"); return }
+        _ => { say("there is no list yet"); return }
+    }
+    defer { let _ = try mindoodb_direct.run(t.close()) }
+    if what == "share" && args.len() == 5 {
+        let _ = mindoodb_direct.run(t.publish(args[2], std.sys.Fs.read_text(args[3])?, std.sys.Fs.read_text(args[4])?.trim()))?
+        say(shopping.link(mindoodb_direct.run(t.invite())?))
+        return
+    }
+    if what == "let-in" && args.len() == 3 {
+        let request = mindoodb_direct.run(t.read_request(args[2]))?
+        // Whoever shows the text has the device. From somewhere else, compare the code first.
+        if request.own_name { let _ = mindoodb_direct.run(t.add_own_device(args[2]))? } else { let _ = mindoodb_direct.run(t.decide(args[2], true))? }
+        say("let in ${request.device}, code ${request.code}")
+        return
+    }
+    if what == "enter" { let _ = mindoodb_direct.run(shopping.sync(t))?; show(t)?; return }
+    if what == "databases" {
+        for db in mindoodb_direct.run(t.databases())? { say("${db.name}, ${db.unsent} changes only here") }
+        return
+    }
+    if what == "delete" { let _ = mindoodb_direct.run(t.delete_from_device(false))?; return }
+    if what == "sync" && args.len() == 3 { follow(t, status, std.num.parse_u64(args[2])?)?; return }
+    if what == "add" && args.len() == 3 {
+        let now = std.sys.Clock.wall().ns / 1_000_000
+        if shopping.add(t, args[2], now) is .Some(ask) { let _ = mindoodb_direct.run(ask)? }
+    } else if args.len() > 2 {
+        let rows = mindoodb_direct.run(shopping.all(t))?.rows
+        let n = std.num.parse_u64(args[2])?
+        if n == 0 || n > rows.len() { fail mindoodb.Failed { why: "there is no number $n" } }
+        let row = rows[n - 1]
+        if what == "check" { let _ = mindoodb_direct.run(shopping.check(t, row.id, !row.fields.done))? }
+        else if what == "rename" && args.len() == 4 { let _ = mindoodb_direct.run(shopping.rename(t, row.id, args[3]))? }
+        else if what == "remove" { let _ = mindoodb_direct.run(shopping.remove(t, row.id))? }
+        else { say(HELP); return }
+    } else if what != "list" { say(HELP); return }
+    show(t)?
+}
+
+priv fn show(t: mindoodb.Tenant) needs { mindoodb_direct.Library, std.sys.Stdio } fails { mindoodb.Failed } {
+    let n: u64 = 0
+    for row in mindoodb_direct.run(shopping.all(t))?.rows {
+        n += 1
+        say("$n [${if row.fields.done { "x" } else { " " }}] ${row.fields.title}")
+    }
+}
+
+/// Syncs in the background, whenever something changed here or on the server.
+priv fn follow(t: mindoodb.Tenant, status: mindoodb.Status, seconds: u64) needs { mindoodb_direct.Library, std.sys.Stdio, std.sys.Clock } fails { mindoodb.Failed } {
+    let sync = shopping.sync(t)
+    let syncing = mindoodb.Syncing {}
+    let list = mindoodb_direct.run(shopping.watch(t))?
+    let server = mindoodb_direct.run(t.follow_server())?
+    let end = std.sys.Clock.now() + seconds * 1_000_000_000
+    syncing.want()
+    let begun: u64 = 0
+    while std.sys.Clock.now() < end {
+        if syncing.running && begun < syncing.turn {
+            begun = syncing.turn
+            let _ = mindoodb_direct.start(sync)
+        }
+        match mindoodb_direct.next(1000)? {
+            .Some(.Changed { id }) => {
+                syncing.want()
+                if id == list { show(t)? }
+            }
+            .Some(.Done { reply, .. }) => {
+                syncing.done(sync.read(reply))
+                say(shopping.status(syncing, "yes"))
+            }
+            .None => {
+                if syncing.offline { syncing.want() }
+                if status.admin {
+                    let waiting = try { mindoodb_direct.run(t.join_requests())? } catch { mindoodb.Failed { .. } => [] }
+                    for r in waiting {
+                        say("lets in ${shopping.short(r.name)}, code ${r.code}")
+                        let _ = mindoodb_direct.run(t.decide(r.id, true))?
+                    }
+                }
+            }
+        }
+    }
+    let _ = mindoodb_direct.run(mindoodb.stop(server))?
+    show(t)?
+}

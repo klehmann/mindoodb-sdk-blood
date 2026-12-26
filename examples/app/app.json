@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "Shared list",
+    "slug": "shopping-app",
+    "version": "1.0.0",
+    "scheme": "mindoolist",
+    "platforms": ["ios", "android"],
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.mindoo.bloodshopping",
+      "supportsTablet": true,
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png"
+      }
+    },
+    "plugins": [
+      "blood-native",
+      "mindoodb-react-native/expo-plugin.cjs",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180,
+          "backgroundColor": "#FFFFFF",
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#100B0C"
+          }
+        }
+      ]
+    ],
+    "android": {
+      "package": "com.mindoo.bloodshopping"
+    }
+  }
+}

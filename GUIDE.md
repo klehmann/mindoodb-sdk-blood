@@ -1,0 +1,191 @@
+# Guide
+
+> **Words you need**
+>
+> - A **tenant** is what a group of people shares: a family, a team, a company. It has its own keys, and nobody outside can read it.
+> - A **database** is a part of a tenant, such as `team.database("list")`. It is there as soon as you write to it.
+> - A **document** is a JSON object with an id, a history and files. Changes that two people make at the same time are merged.
+> - The **administrator** founded the tenant and lets others in.
+> - A **sync** exchanges what is new with a server. Until then everything stays on the device, and nothing waits for it.
+
+All functions of `mindoodb` make an `Ask<T>`. Below, `run` stands for `mindoodb_direct.run`; in an app the same `Ask` goes to `v.call`.
+Your types need `@derive(std.Json)`. Give fields that may be missing a default value.
+
+## An app
+
+`src/main.blood`, after the steps of the [README](README.md):
+
+```blood
+namespace app
+
+@derive(Eq, std.Json)
+pub struct Item { pub title: str = "" }
+
+@derive(Eq, std.Json)
+pub struct State {
+    pub tenant: mindoodb.Status = mindoodb.Status {}
+    pub items: Vec<mindoodb.Doc<Item>> = []
+    /// Counts the changes. A new key makes a new call.
+    pub looks: u64 = 0
+    pub why: str = ""
+}
+pub enum Msg {
+    Status(std.Result<mindoodb.Status, mindoodb.Failed>)
+    Items(std.Result<mindoodb.Found<Item>, mindoodb.Failed>)
+    Changed
+    Add
+}
+
+priv fn team() -> mindoodb.Tenant { mindoodb.tenant("shopping") }
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
+    match move msg {
+        .Status(r) => match move r { .Ok(now) => { s.tenant = move now }, .Err(e) => { s.why = e.why.clone() } }
+        .Items(r) => match move r { .Ok(found) => { s.items = move found.rows }, .Err(e) => { s.why = e.why.clone() } }
+        .Changed => { s.looks += 1 }
+        .Add => cmds.call(mindoodb.MODULE, "tell", team().database("list").create(Item { title: "Milk" }).args())
+    }
+}
+
+pub fn draw(s: State, mut v: native.View<Msg>) {
+    // Requests are drawn, and run once as long as their key stays the same.
+    let open = match s.tenant.at() {
+        .New => if s.tenant.stage.is_empty() { team().status() } else { team().create("Our shopping", "Anna Smith/Acme", .Keychain) }
+        _ => team().open(.Keychain)
+    }
+    if !(s.tenant.at() is .Open) {
+        v.call("tenant-${s.tenant.stage}", mindoodb.MODULE, "ask", open.args()) { move r => .Status(open.answer(r.ok, r.body)) }
+    } else {
+        let list = team().database("list")
+        let all = list.query<Item>(mindoodb.Query {})
+        v.listen("changes", mindoodb.MODULE, "changes", list.changes()) { move _ => .Changed }
+        v.call("items-${s.looks}", mindoodb.MODULE, "ask", all.args()) { move r => .Items(all.answer(r.ok, r.body)) }
+    }
+    v.col("page", native.Style { flex: 1.0, padding: 24.0, padding_top: 80.0, gap: 12.0 }) { v =>
+        v.button("add", "Add milk", .Add, native.Style { font_size: 20.0 })
+        for row in s.items { v.text(row.id, row.fields.title, native.Style { font_size: 17.0 }) }
+        if !s.why.is_empty() { v.text("why", s.why, native.Style {}) }
+    }
+}
+```
+
+- A tenant is a name here, for a directory in the documents of the app. `.Keychain` makes a password at the first start and keeps it in the
+  keychain or keystore. A program has no keychain: it takes `.Text(..)`.
+- `"ask"` answers. `"tell"` is for `cmds.call` in `on`, where no answer comes back. If it fails, `v.listen(key, mindoodb.MODULE,
+  "problems", "[]") { r => .. }` says why.
+- Tests need no database. They say what MindooDB answers:
+
+```blood
+test "the list is shown" {
+    let t = native.Test.open<State, Msg>(State {}, draw, on)
+    t.reply("mindoodb", 200, "{\"ok\":{\"stage\":\"open\"}}")
+    t.reply("mindoodb", 200, "{\"ok\":{\"rows\":[{\"docId\":\"1\",\"fields\":{\"title\":\"Milk\"}}]}}")
+    assert t.text("page/1") == "Milk"
+}
+```
+
+`examples/app` is a whole app with invitations and sync.
+
+## Change a document: `edit`
+
+```blood
+let e = mindoodb.Edits.new()
+e.set(mindoodb.at("address").key("city"), "Berlin")
+e.append(mindoodb.at("tags"), "new")
+e.write(mindoodb.at("note"), text)
+let _ = run(people.edit(id, e))?
+```
+
+**`edit` is the normal way to write.** It says what changed, so it merges with what others do in the same document at the same time, also
+on devices that were offline for weeks. All steps of one `edit` happen or none.
+
+| Step | What |
+| --- | --- |
+| `set`, `remove` | One field, at any depth: `at("rows").item(0).key("name")` |
+| `append`, `insert`, `take` | Items of a list |
+| `write` | A text shall read like this. Only what differs is stored, so two people can write in it |
+| `splice` | For an editor that knows what was typed where |
+| `add` | Counts, and counts of others are added. Only for numbers that `add` made itself |
+
+> **`replace` overwrites whole fields.** If Anna changes `address.city` and Ben `address.zip` at the same time, and both use `replace`, one
+> of them loses the change. The same goes for lists and long texts. Use it only for fields that always change as a whole.
+
+An editor for a long text reads `run(db.text(id, mindoodb.at("note")))` first and writes with `mindoodb.Edits.since(seen)`: what others wrote
+since then stays.
+
+## Find documents
+
+```blood
+let open = mindoodb.Query {
+    filter: .Some(mindoodb.all([mindoodb.equal("done", false), mindoodb.greater("year", 2000u64)]))
+    sort_by: [mindoodb.Sort { field: "title" }]
+    limit: .Some(50)
+}
+let found = run(films.query<Film>(open))?
+```
+
+- `query` answers from summaries. They leave objects inside of a document out, unless `enable_fields(["address.city"])` names them at the
+  start. `find` always has the whole document.
+- `enable_search(["title"])` at the start, then `search("words", 20)`, or `text` in a `Query`.
+- `view` groups by categories, with sums, page by page: a `Design` names the columns, a `Page` says what is open.
+
+## History and files
+
+`history(id, from, limit)` lists the changes of a document, `find_after` reads it as it was after one of them, and `restore` brings that back
+as a new change.
+
+Files belong to a document and go from and to paths, so they can be of any size: `add_file`, `files`, `save_file`, `remove_file`.
+
+## Sync
+
+```blood
+let _ = run(team.publish("https://db.example.com", identity, identity_password))?   // once, by the administrator
+let done = run(team.sync(["list"]))?
+```
+
+`publish` needs the identity file of somebody who may create tenants on that server.
+
+`Syncing` decides when: call `want()` after each change here (`watch`, in an app `changes`) and on the server (`follow_server`, in an app
+`server_changes`), start a sync while `running`, and give the result to `done(..)`. It runs one at a time, and once more if something changed
+meanwhile. `offline` and `why` tell when one failed: try again after a while. `examples/cli/main.blood` and `examples/app/src` do that.
+
+A sync takes long the first time. A program starts it with `mindoodb_direct.start(ask)` and hears of the end from `mindoodb_direct.next(..)`.
+
+## Let others in
+
+**With a link.** The administrator makes one with `invite()`, or with `invite_person("Ben Miller/Acme")` for one person. The other device asks:
+
+```blood
+let status = run(team.join(mindoodb.Joining { link, name: "Ben Miller/Acme", device: "Ben's Mac" }, password))?
+```
+
+It shows `status.code`. The administrator sees the same code in `join_requests()`, compares it, and calls `decide(request.id, true)`.
+Meanwhile the other device calls `enter(password)` every 15 seconds until it is `.Open`.
+
+**Another device of your own, without an administrator.** On the new one:
+
+```blood
+let status = run(team.request_to_join("Anna Smith/Acme", "Anna's Mac", password))?   // show status.request, as a QR code or text
+```
+
+On one that is in: `run(team.add_own_device(request))?`. Then on the new one, once with the address of the server:
+`run(team.enter_at("https://db.example.com", password))?`. Whoever has that device can read all that this person can, so take the text from its
+screen, or compare the code of `read_request` first. `own_devices` lists them, `remove_own_device` ends it.
+
+**Another person, without a link.** The same `request_to_join`, but the administrator calls `read_request(text)`, compares the code, and then
+`decide(request.id, true)`.
+
+## What is on this device
+
+`databases()` lists them, each with how many changes are not on the server yet. `delete_database(name, false)` takes one from this device, and
+`delete_from_device(false)` the whole tenant with its keys. Both fail if something would be lost for good, unless the last argument is `true`.
+The server and others keep what they have.
+
+## Limits
+
+- Only Blood 0.0.23 and Blood Native 0.2.1. For programs, only macOS on Apple silicon.
+- `run` waits, and with it its thread. In an app nothing can wait, which is why the answers are messages.
+- Not here yet, though MindooDB has it: drafts, sync directly between devices, another password, roles and rights.
+- A server allows a device about ten tries to enter a minute.
+- In an app, tests with `blood-native test` have no database: they check what is asked and what an answer does.
+- Not with Expo Go and not on the web.

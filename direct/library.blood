@@ -1,0 +1,55 @@
+namespace mindoodb_direct
+
+/// The functions of `mdb-c`. `provide { mindoodb_direct.Library }` in `main` or a test, and `needs { .. }` elsewhere.
+pub shareable extern service Library {
+    fn call(request: [u8], mut out: [u8]) -> u64 = "mdb_call";
+    fn take(ticket: u32, mut out: [u8]) -> u64 = "mdb_take";
+    fn start(request: [u8]) -> u32 = "mdb_start";
+    fn next(wait_ms: u32, mut out: [u8]) -> u64 = "mdb_next";
+    fn abi() -> u32 = "mdb_abi";
+}
+
+priv const ROOM: u64 = 16384
+
+/// The text in `room`, or what waits under a ticket because it is longer.
+priv fn received(size: u64, room: Vec<u8>) -> str needs { Library } fails { mindoodb.Failed } {
+    let length = size & 0xffff_ffff
+    let ticket = (size >> 32).to_u32()
+    if ticket == 0 { return text(room.view_of()[0..length])? }
+    let large = Vec.filled<u8>(length, 0)
+    Library.take(ticket, mut large)
+    text(large)?
+}
+priv fn text(bytes: [u8]) -> str fails { mindoodb.Failed } {
+    std.bytes.to_str(bytes).clone() catch { _ => fail mindoodb.Failed { why: "MindooDB answered something that is no text" } }
+}
+
+/// Asks and waits for the answer.
+pub fn run<T: std.Json>(ask: mindoodb.Ask<T>) -> T needs { Library } fails { mindoodb.Failed } {
+    let room = Vec.filled<u8>(ROOM, 0)
+    let size = Library.call(ask.json, mut room)
+    match ask.read(received(size, room)?) { .Ok(v) => v, .Err(e) => fail e }
+}
+/// Asks in the background, for what takes long. The number comes back in `.Done` of `next`, whose reply `ask.read` reads.
+pub fn start<T>(ask: mindoodb.Ask<T>) -> u32 needs { Library } { Library.start(ask.json) }
+
+/// What `next` tells.
+@derive(Eq, Show)
+pub enum Event {
+    /// Something changed for what `watch` or `follow_server` gave this number.
+    Changed { id: u32 }
+    /// What `start` began is done, or failed.
+    Done { id: u32, reply: str }
+}
+@derive(std.Json)
+struct Head { id: u32, changed: bool = false }
+
+/// Waits for the next event of any tenant. `.None` if nothing came in `wait_ms`. Other threads can go on meanwhile.
+pub fn next(wait_ms: u32) -> Option<Event> needs { Library } fails { mindoodb.Failed } {
+    let room = Vec.filled<u8>(ROOM, 0)
+    let size = Library.next(wait_ms, mut room)
+    if size == 0 { return .None }
+    let reply = received(size, room)?
+    let head = std.json.decode<Head>(reply) catch { e => fail mindoodb.Failed { why: "MindooDB told something strange: $e" } }
+    .Some(if head.changed { .Changed { id: head.id } } else { .Done { id: head.id, reply } })
+}

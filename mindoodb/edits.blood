@@ -1,0 +1,43 @@
+namespace mindoodb
+
+/// A place in a document: `at("address").key("city")`, `at("rows").item(0).key("name")`.
+@derive(Eq)
+pub struct Path { json: str }
+pub fn at(field: str) -> Path { Path { json: "[${std.json.encode(field)}]" } }
+pub fn Path.key(p: Path, name: str) -> Path { p.with(std.json.encode(name)) }
+pub fn Path.item(p: Path, index: u64) -> Path { p.with("$index") }
+priv fn Path.with(p: Path, step: str) -> Path { Path { json: "${p.json[0..p.json.len() - 1]},$step]" } }
+
+/// What `Database.edit` does, one step after the other. Changes to different places merge with those of others. Positions in
+/// texts count UTF-16 units.
+pub struct Edits { priv list: Vec<str> = [], version: str = "" }
+pub fn Edits.new() -> Edits { Edits {} }
+/// For a text that was on the screen: what others wrote since `text` was read stays.
+pub fn Edits.since(text: EditableText) -> Edits { Edits { version: text.version.clone() } }
+
+fn Edits.steps(e: Edits) -> str { "[${std.text.join(e.list, ",")}]" }
+priv fn Edits.step(mut e: Edits, what: str, place: Path, more: str) {
+    e.list.push("{\"do\":\"$what\",\"field\":${place.json}$more}")
+}
+
+pub fn Edits.set<T: std.Json>(mut e: Edits, place: Path, value: T) { e.step("set", place, ",\"value\":${std.json.encode(value)}") }
+/// A field of an object. For a list there is `take`.
+pub fn Edits.remove(mut e: Edits, place: Path) { e.step("remove", place, "") }
+/// Counts up, or down with a negative amount, and what others count meanwhile is added. Makes the counter if there is none, and
+/// fails for a number that somebody `set`.
+pub fn Edits.add(mut e: Edits, place: Path, amount: i64) { e.step("add", place, ",\"amount\":$amount") }
+
+/// At the end of a list. Makes the list if there is none.
+pub fn Edits.append<T: std.Json>(mut e: Edits, list: Path, value: T) { e.step("insert", list, ",\"values\":[${std.json.encode(value)}]") }
+pub fn Edits.insert<T: std.Json>(mut e: Edits, list: Path, index: u64, value: T) {
+    e.step("insert", list, ",\"at\":$index,\"values\":[${std.json.encode(value)}]")
+}
+/// `count` items out of a list.
+pub fn Edits.take(mut e: Edits, list: Path, index: u64, count: u64) { e.step("take", list, ",\"at\":$index,\"count\":$count") }
+
+/// The text reads like this afterwards. Only what differs is stored.
+pub fn Edits.write(mut e: Edits, place: Path, text: str) { e.step("write", place, ",\"text\":${std.json.encode(text)}") }
+/// For an editor that knows what was typed where.
+pub fn Edits.splice(mut e: Edits, place: Path, index: u64, delete: u64, insert: str) {
+    e.step("splice", place, ",\"at\":$index,\"delete\":$delete,\"insert\":${std.json.encode(insert)}")
+}

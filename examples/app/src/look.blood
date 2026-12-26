@@ -1,0 +1,25 @@
+namespace app
+
+@derive(Copy)
+pub struct Look {
+    pub paper: native.Color
+    pub card: native.Color
+    pub ink: native.Color
+    pub soft: native.Color
+    pub line: native.Color
+    pub blood: native.Color
+}
+
+pub fn Look.of(dark: bool) -> Look {
+    if dark {
+        Look { paper: native.rgb(0x100B0C), card: native.rgb(0x1E1718), ink: native.rgb(0xF7F1F1), soft: native.rgb(0xA3969A), line: native.rgb(0x3A2F31), blood: native.rgb(0xE0405A) }
+    } else {
+        Look { paper: native.rgb(0xF5F2F2), card: native.WHITE, ink: native.rgb(0x16090C), soft: native.rgb(0x75686B), line: native.rgb(0xD9D2D3), blood: native.rgb(0xC4122F) }
+    }
+}
+
+pub fn Look.field(k: Look) -> native.Style { native.Style { height: 52.0, padding_x: 16.0, radius: 14.0, background: k.card, color: k.ink, font_size: 17.0 } }
+pub fn Look.button(k: Look) -> native.Style { native.Style { padding_y: 16.0, radius: 14.0, background: k.blood, color: native.WHITE, font_size: 17.0, weight: .Semibold, press_scale: 0.97 } }
+pub fn Look.quiet(k: Look) -> native.Style { native.Style { padding_y: 14.0, radius: 14.0, color: k.blood, font_size: 17.0, weight: .Semibold, press_opacity: 0.5 } }
+pub fn Look.title(k: Look) -> native.Style { native.Style { font_size: 32.0, line_height: 38.0, weight: .Bold, color: k.ink } }
+pub fn Look.note(k: Look) -> native.Style { native.Style { font_size: 16.0, line_height: 22.0, color: k.soft } }
