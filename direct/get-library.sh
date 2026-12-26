@@ -26,12 +26,15 @@ trap 'rm -rf "$work"' EXIT
 case $FROM in
 https://github.com/$REPO/*)
   # While the repository is private only somebody who is signed in gets it, and gh knows who that is.
-  curl -fsSL --retry 3 -o "$work/$name" "$FROM/$name" 2>/dev/null ||
+  # Some versions of curl call a missing file a success after --retry, so the file counts.
+  curl -fsSL --retry 3 -o "$work/$name" "$FROM/$name" 2>/dev/null || true
+  [ -s "$work/$name" ] ||
     { command -v gh >/dev/null && gh release download "$VERSION" --repo "$REPO" --pattern "$name" --dir "$work" --clobber; } ||
     { echo "$FROM/$name cannot be loaded. If the repository is private: install gh and sign in with \`gh auth login\`" >&2; exit 1; } ;;
 http://* | https://*) curl -fsSL --retry 3 -o "$work/$name" "$FROM/$name" ;;
 *) cp "${FROM#file://}/$name" "$work/$name" ;;
 esac
+[ -s "$work/$name" ] || { echo "$FROM/$name cannot be loaded" >&2; exit 1; }
 has=$(shasum -a 256 "$work/$name" | cut -d ' ' -f 1)
 [ "$has" = "$sum" ] || { echo "$name is not what it should be: its SHA-256 is $has, not $sum" >&2; exit 1; }
 mkdir -p "$to"
