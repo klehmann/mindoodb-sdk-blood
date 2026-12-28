@@ -30,12 +30,6 @@ v.call("items", mindoodb.MODULE, "ask", all.args()) { move r => .Items(all.answe
 cmds.call(mindoodb.MODULE, "tell", change.args())
 ```
 
-## While this repository is private
-
-You need access to it and to `mindoodb-sdk-react-native`, and this computer has to be signed in to GitHub. With the
-[GitHub CLI](https://cli.github.com): `gh auth login`, then `gh auth setup-git`. Git, npm and Blood use that, and `get-library.sh` lets `gh` load
-the library. Nothing of it gets into a project. Once the repositories are public none of this is needed, and no address changes.
-
 ## A program on a computer
 
 macOS 15 on Apple silicon. For Linux, Windows and Intel there is no library yet.
