@@ -41,8 +41,8 @@ Package {
     name: "shop"
     entry: "shop.main"
     deps: [
-        Dep { name: "mindoodb", source: .Git { url: "https://github.com/klehmann/mindoodb-sdk-blood", tag: "0.0.1", path: "mindoodb" } }
-        Dep { name: "mindoodb_direct", source: .Git { url: "https://github.com/klehmann/mindoodb-sdk-blood", tag: "0.0.1", path: "direct" }, allow_ffi: true }
+        Dep { name: "mindoodb", source: .Git { url: "https://github.com/klehmann/mindoodb-sdk-blood", tag: "0.0.6", path: "mindoodb" } }
+        Dep { name: "mindoodb_direct", source: .Git { url: "https://github.com/klehmann/mindoodb-sdk-blood", tag: "0.0.6", path: "direct" }, allow_ffi: true }
     ]
     ffi: Ffi { macos: Link { lib_dirs: ["mindoodb-lib"] } }
 }
@@ -100,8 +100,8 @@ iOS 17 and Android 9, as a development or release build. Expo Go does not have t
 **1.** `npx blood-native@0.2.1 new shop` makes an app. In it:
 
 ```sh
-npm install "git+https://github.com/klehmann/mindoodb-sdk-blood.git#0.0.1" \
-  "git+https://github.com/klehmann/mindoodb-sdk-react-native.git#0.0.3" @ubjs/react-native@0.31.0-8
+npm install "git+https://github.com/klehmann/mindoodb-sdk-blood.git#0.0.6" \
+  "git+https://github.com/klehmann/mindoodb-sdk-react-native.git#0.0.6" @ubjs/react-native@0.31.0-8
 npx expo install expo-secure-store
 ```
 
@@ -117,7 +117,7 @@ import 'blood-native/entry'
 **4.** In `src/package.blood`, add to `deps`:
 
 ```blood
-Dep { name: "mindoodb", source: .Git { url: "https://github.com/klehmann/mindoodb-sdk-blood", tag: "0.0.1", path: "mindoodb" } }
+Dep { name: "mindoodb", source: .Git { url: "https://github.com/klehmann/mindoodb-sdk-blood", tag: "0.0.6", path: "mindoodb" } }
 ```
 
 Then `npx blood-native sync && blood pkg lock`, and `npx expo run:ios` or `npx expo run:android`.

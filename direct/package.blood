@@ -3,7 +3,7 @@
 /// in `ffi: Ffi { macos: Link { lib_dirs: ["mindoodb-lib"] } }`.
 Package {
     name: "mindoodb_direct"
-    version: "0.0.1"
+    version: "0.0.6"
     caps: []
     deps: [Dep { name: "mindoodb" }]
     ffi: Ffi {

@@ -1,6 +1,6 @@
 /// A shared shopping list, without a screen and without saying how MindooDB is reached. `../cli` and `../app` both use it.
 Package {
     name: "shopping"
-    version: "0.0.1"
+    version: "0.0.6"
     deps: [Dep { name: "mindoodb" }]
 }

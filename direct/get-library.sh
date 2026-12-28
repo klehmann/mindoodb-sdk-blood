@@ -3,12 +3,12 @@
 #   get-library.sh [DIRECTORY]        mindoodb-lib if there is none
 # MINDOODB_LIBRARY_FROM is another place to get it from: an address, or a directory on this computer.
 set -eu
-VERSION=0.0.1
+VERSION=0.0.6
 REPO=klehmann/mindoodb-sdk-blood
 FROM=${MINDOODB_LIBRARY_FROM:-https://github.com/$REPO/releases/download/$VERSION}
 # Written by scripts/release.sh.
 SUMS='
-macos-arm64 6210a4e26e34a5ec6b9870469439dea6fb72d651f51fc05e0367bb0d045a44c3
+macos-arm64 dd9a290b4956c4bfb5cac3e39dc4af64be65285ef1a38d088303ce82665c8a15
 '
 to=${1:-mindoodb-lib}
 platform=$(uname -s)-$(uname -m)
@@ -25,12 +25,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 case $FROM in
 https://github.com/$REPO/*)
-  # While the repository is private only somebody who is signed in gets it, and gh knows who that is.
   # Some versions of curl call a missing file a success after --retry, so the file counts.
   curl -fsSL --retry 3 -o "$work/$name" "$FROM/$name" 2>/dev/null || true
   [ -s "$work/$name" ] ||
     { command -v gh >/dev/null && gh release download "$VERSION" --repo "$REPO" --pattern "$name" --dir "$work" --clobber; } ||
-    { echo "$FROM/$name cannot be loaded. If the repository is private: install gh and sign in with \`gh auth login\`" >&2; exit 1; } ;;
+    { echo "$FROM/$name cannot be loaded" >&2; exit 1; } ;;
 http://* | https://*) curl -fsSL --retry 3 -o "$work/$name" "$FROM/$name" ;;
 *) cp "${FROM#file://}/$name" "$work/$name" ;;
 esac
