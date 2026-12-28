@@ -24,6 +24,18 @@ function made() {
     decideRequest: async ({ id }, accept) => told.push(['decide', id, accept]),
     addOwnDevice: async (text) => told.push(['add', text]),
     ownDevices: async () => [{ id: 'd1', label: 'Phone', code: '1234', more: 1 }],
+    adminKey: {
+      state: async () => ({ access: 'locked', openUntil: undefined, devices: ['Phone', 'Tablet'] }),
+      share: async () => ({ code: 'mdb://admin-key/x', devices: ['Phone', 'Tablet'] }),
+      ask: async (reason) => told.push(['ask', reason]),
+      requests: async () => [{ id: 'r1', device: 'Tablet', reason: 'Let Ben in', more: 1 }],
+      answer: async ({ id }, allow) => told.push(['answer', id, allow]),
+    },
+    recovery: {
+      setContacts: async (names) => told.push(['contacts', names]),
+      help: async (name) => ({ text: `for ${name}`, password: 'abcd' }),
+      protection: async () => ({ devices: 1, hasContacts: true, hasSheet: false, isProtected: true }),
+    },
     databases: async () => [{ name: 'list', unsent: 2n }],
     deleteDatabase: async (name, how) => told.push(['delete', name, how]),
     deleteFromDevice: async (how) => told.push(['delete all', how]), isAdmin: true, label: async () => 'List', server: async () => undefined, database: () => db, close: () => told.push(['closed']), onServerChange: (run) => { stops.push(run); return () => stops.splice(stops.indexOf(run), 1) } }
@@ -34,6 +46,7 @@ function made() {
     waitingCode: async () => waiting && '1234',
     waitingRequest: async () => waiting,
     requestToJoin: async (at, who) => { told.push(['request', at, who]); return (waiting = 'mdb://join-request/x') },
+    recover: async (at, how) => { told.push(['recover', at, how]); here = true; return tenant },
     enter: async (at, how) => { told.push(['enter', at, how]); waiting = undefined; here = true; return tenant },
     create: async (at, who) => (told.push(['tenant', at, who]), (here = true), tenant) }
   const m = module({ sdk: { Tenant }, place: (name) => `/docs/${name}`, keychain: async () => 'made up' })
@@ -94,6 +107,22 @@ test('a device joins without a link, and others are let in', async () => {
   assert.deepEqual(await ask('add_own_device', { request: 'mdb://x' }), { ok: {} })
   assert.deepEqual((await ask('own_devices')).ok, [{ id: 'd1', label: 'Phone', code: '1234' }])
   assert.equal((await ask('invite', { person: 'Ben/Acme' })).ok, 'link for Ben/Acme')
+})
+
+test('the key of the administrator is split, and somebody comes back', async () => {
+  const { ask, told } = made()
+  const help = [{ text: 'a', password: 'b' }]
+  assert.equal((await ask('recover', { password: null, device: 'New', help })).ok.stage, 'open')
+  assert.deepEqual(told.at(-1), ['recover', '/docs/t', { password: 'made up', device: 'New', help, server: undefined }])
+  assert.deepEqual((await ask('admin_key')).ok, { access: 'locked', until: 0, devices: ['Phone', 'Tablet'] })
+  assert.deepEqual((await ask('share_admin_key')).ok, { code: 'mdb://admin-key/x', devices: ['Phone', 'Tablet'] })
+  assert.deepEqual(await ask('ask_for_admin_key', { reason: 'Let Ben in' }), { ok: {} })
+  assert.deepEqual((await ask('admin_key_requests')).ok, [{ id: 'r1', device: 'Tablet', reason: 'Let Ben in' }])
+  assert.deepEqual(await ask('answer_admin_key', { id: 'r1', allow: true }), { ok: {} })
+  assert.deepEqual(told.at(-1), ['answer', 'r1', true])
+  assert.deepEqual(await ask('set_recovery_contacts', { names: ['Ben/Acme'] }), { ok: {} })
+  assert.deepEqual((await ask('help_to_recover', { name: 'Anna/Acme' })).ok, { text: 'for Anna/Acme', password: 'abcd' })
+  assert.deepEqual((await ask('recovery_protection')).ok, { devices: 1, contacts: true, sheet: false, protected: true })
 })
 
 test('what is on this device is listed and deleted', async () => {

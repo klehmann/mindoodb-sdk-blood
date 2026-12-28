@@ -65,6 +65,47 @@ pub struct JoinRequest {
 @derive(Eq, Show, std.Json)
 pub struct OwnDevice { pub id: str, pub label: str, pub code: str }
 
+/// What a device can do with the administrator's key.
+@derive(Copy, Eq, Show)
+pub enum AdminAccess {
+    /// This person is no administrator.
+    None
+    /// Everything: only this device has the key.
+    Whole
+    /// Another device of the person, or the printed code, has to open the key.
+    Locked
+    /// Another device was asked and has not answered yet.
+    Asked
+    /// The person said no there.
+    Refused
+    /// Everything, for a few minutes.
+    Open
+}
+@derive(Eq, Show, std.Json)
+pub struct AdminKey {
+    /// See `at`.
+    pub access: str = ""
+    /// If it is open: until when, in milliseconds since 1970.
+    pub until: i64 = 0
+    /// The labels of the devices with a part.
+    pub devices: Vec<str> = []
+}
+pub fn AdminKey.at(k: AdminKey) -> AdminAccess {
+    if k.access == "whole" { .Whole } else if k.access == "locked" { .Locked } else if k.access == "asked" { .Asked } else if k.access == "refused" { .Refused } else if k.access == "open" { .Open } else { .None }
+}
+/// `code` is to print, best as a QR code: nobody can show it again.
+@derive(Eq, Show, std.Json)
+pub struct AdminKeySheet { pub code: str, pub devices: Vec<str> = [] }
+/// Another device of the person wants to act as administrator, for this reason.
+@derive(Eq, Show, std.Json)
+pub struct AdminKeyRequest { pub id: str, pub device: str = "", pub reason: str = "" }
+/// For a person who has lost their devices: the text to send, and the password to say in another way, such as on the phone.
+@derive(Eq, Show, std.Json)
+pub struct Help { pub text: str, pub password: str }
+/// What would be left after this device was lost. Without `protected` nobody could bring the person back.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Protection { pub devices: u64 = 0, pub contacts: bool = false, pub sheet: bool = false, pub protected: bool = false }
+
 /// A database that this device has something of. So many of its changes are not on the server yet.
 @derive(Eq, Show, std.Json)
 pub struct LocalDatabase { pub name: str, pub unsent: u64 }
@@ -124,6 +165,39 @@ pub fn Tenant.own_devices(t: Tenant) -> Ask<Vec<OwnDevice>> { t.ask("own_devices
 /// From the next `sync` on it gets nothing any more. If it was stolen, an administrator has to remove it: it can add devices itself.
 pub fn Tenant.remove_own_device(t: Tenant, id: str) -> Ask<Done> { t.ask("remove_own_device", ",\"id\":${q(id)}") }
 
+/// How far this device is with the administrator's key.
+pub fn Tenant.admin_key(t: Tenant) -> Ask<AdminKey> { t.ask("admin_key", "") }
+/// Gives each device of the person a part of the key: any two of them open it together, or one with the code that comes back.
+/// It needs a second device. Do it again after a device was lost, once it is removed: earlier parts and codes are worthless then.
+pub fn Tenant.share_admin_key(t: Tenant) -> Ask<AdminKeySheet> { t.ask("share_admin_key", "") }
+/// Asks the other devices of the person to open it here. After a `sync` there and one here, `admin_key` has the answer.
+pub fn Tenant.ask_for_admin_key(t: Tenant, reason: str) -> Ask<Done> { t.ask("ask_for_admin_key", ",\"reason\":${q(reason)}") }
+/// Opens it with the printed code.
+pub fn Tenant.open_admin_key(t: Tenant, code: str) -> Ask<Done> { t.ask("open_admin_key", ",\"code\":${q(code)}") }
+/// Before the few minutes are over.
+pub fn Tenant.lock_admin_key(t: Tenant) -> Ask<Done> { t.ask("lock_admin_key", "") }
+/// What the other devices of the person ask this one, after a `sync`.
+pub fn Tenant.admin_key_requests(t: Tenant) -> Ask<Vec<AdminKeyRequest>> { t.ask("admin_key_requests", "") }
+/// Let the person decide: whoever has the other device in hand is administrator then.
+pub fn Tenant.answer_admin_key(t: Tenant, id: str, allow: bool) -> Ask<Done> { t.ask("answer_admin_key", ",\"id\":${q(id)},\"allow\":$allow") }
+
+/// Any two of these people can bring the person back from now on, and could also act as them if they agreed to. Replaces an
+/// earlier choice.
+pub fn Tenant.set_recovery_contacts(t: Tenant, names: Vec<str>) -> Ask<Done> { t.ask("set_recovery_contacts", ",\"names\":${std.json.encode(names)}") }
+pub fn Tenant.remove_recovery_contacts(t: Tenant) -> Ask<Done> { t.ask("remove_recovery_contacts", "") }
+/// Who has named the person at this device.
+pub fn Tenant.people_to_help(t: Tenant) -> Ask<Vec<str>> { t.ask("people_to_help", "") }
+/// Only after talking to them: others may pretend to have lost a device.
+pub fn Tenant.help_to_recover(t: Tenant, name: str) -> Ask<Help> { t.ask("help_to_recover", ",\"name\":${q(name)}") }
+/// A text to print that brings the person back together with this password of at least 8 characters. Earlier ones are worthless then.
+pub fn Tenant.create_recovery_sheet(t: Tenant, password: str) -> Ask<str> { t.ask("create_recovery_sheet", ",\"sheet_password\":${q(password)}") }
+pub fn Tenant.remove_recovery_sheets(t: Tenant) -> Ask<Done> { t.ask("remove_recovery_sheets", "") }
+pub fn Tenant.recovery_protection(t: Tenant) -> Ask<Protection> { t.ask("recovery_protection", "") }
+/// Without any device: `help` of two people, or a printed text with its password. Go on with `enter` if it is not `.Open` afterwards.
+pub fn Tenant.recover(t: Tenant, device: str, help: Vec<Help>, password: Password) -> Ask<Status> {
+    t.ask("recover", ",\"device\":${q(device)},\"help\":${std.json.encode(help)},\"password\":${password.json()}")
+}
+
 /// The databases that this device has something of. There may be more on the server.
 pub fn Tenant.databases(t: Tenant) -> Ask<Vec<LocalDatabase>> { t.ask("databases", "") }
 /// Deletes a database from this device. It stays on the server and comes back when `sync` gets its name. Fails if there are
@@ -132,8 +206,8 @@ pub fn Tenant.delete_database(t: Tenant, name: str, unsent_too: bool) -> Ask<Don
     t.ask("delete_database", ",\"name\":${q(name)},\"unsent_too\":$unsent_too")
 }
 /// Deletes all of the tenant from this device, also the keys. The server and others keep what they have, but this device has to
-/// join again. Fails if there are changes that are not on the server, or if this device has the only keys of the
-/// administrator, unless `anyway`.
+/// join again. Fails if there are changes that are not on the server, or if this device alone has the
+/// administrator's key, unless `anyway`.
 pub fn Tenant.delete_from_device(t: Tenant, anyway: bool) -> Ask<Done> { t.ask("delete_from_device", ",\"anyway\":$anyway") }
 
 /// With the server. Takes long the first time.

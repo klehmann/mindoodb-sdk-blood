@@ -168,6 +168,35 @@ fn answer(ask: &Ask) -> Result<String> {
             ask.app()?.own_devices()?.into_iter().map(one).collect::<Value>().to_string()
         }
         "remove_own_device" => nothing(ask.app()?.remove_own_device(ask.text("id")?)?),
+        "admin_key" => {
+            let k = json!(ask.app()?.admin_key()?);
+            json!({ "access": k["access"], "until": k["until"].as_i64().unwrap_or(0), "devices": k["devices"] }).to_string()
+        }
+        "share_admin_key" => json!(ask.app()?.share_admin_key()?).to_string(),
+        "ask_for_admin_key" => nothing(ask.app()?.ask_for_admin_key(ask.text("reason")?)?),
+        "open_admin_key" => nothing(ask.app()?.open_admin_key(ask.text("code")?)?),
+        "lock_admin_key" => nothing(ask.app()?.lock_admin_key()),
+        "admin_key_requests" => {
+            let one = |r: Value| json!({ "id": r["id"], "device": r["device"], "reason": r["reason"] });
+            ask.app()?.admin_key_requests()?.into_iter().map(|r| one(json!(r))).collect::<Value>().to_string()
+        }
+        "answer_admin_key" => nothing(ask.app()?.answer_admin_key_request(ask.text("id")?, ask.0["allow"].as_bool().unwrap_or(false))?),
+        "set_recovery_contacts" => {
+            let names: Vec<&str> = ask.0["names"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            nothing(ask.app()?.set_recovery_contacts(&names)?)
+        }
+        "remove_recovery_contacts" => nothing(ask.app()?.remove_recovery_contacts()?),
+        "people_to_help" => json!(ask.app()?.people_to_help()?).to_string(),
+        "help_to_recover" => json!(ask.app()?.help_to_recover(ask.text("name")?)?).to_string(),
+        "create_recovery_sheet" => quoted(ask.app()?.create_recovery_sheet(ask.text("sheet_password")?)?),
+        "remove_recovery_sheets" => nothing(ask.app()?.remove_recovery_sheets()?),
+        "recovery_protection" => {
+            let p = ask.app()?.recovery_protection()?;
+            json!({ "devices": p.devices, "contacts": p.has_contacts, "sheet": p.has_sheet, "protected": p.is_protected }).to_string()
+        }
+        "recover" => ask
+            .keep(|dir| App::recover_with(dir, ask.password()?, ask.text("device")?, &ask.json("help"), ask.maybe("server")))?
+            .to_string(),
         "databases" => ask.app()?.databases()?.into_iter().map(|d| json!({ "name": d.name, "unsent": d.unsent })).collect::<Value>().to_string(),
         "delete_database" => nothing(ask.app()?.delete_database(ask.text("name")?, ask.0["unsent_too"].as_bool().unwrap_or(false))?),
         "delete_from_device" => {

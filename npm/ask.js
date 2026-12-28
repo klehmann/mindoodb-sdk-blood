@@ -96,6 +96,27 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
     add_own_device: (a) => tenant(a.tenant).addOwnDevice(a.request),
     own_devices: async (a) => (await tenant(a.tenant).ownDevices()).map(({ id, label, code }) => ({ id, label, code })),
     remove_own_device: (a) => tenant(a.tenant).removeOwnDevice({ id: a.id }),
+    async admin_key(a) {
+      const { access, openUntil, devices } = await tenant(a.tenant).adminKey.state()
+      return { access, until: openUntil?.getTime() ?? 0, devices }
+    },
+    share_admin_key: (a) => tenant(a.tenant).adminKey.share(),
+    ask_for_admin_key: (a) => tenant(a.tenant).adminKey.ask(a.reason),
+    open_admin_key: (a) => tenant(a.tenant).adminKey.open(a.code),
+    lock_admin_key: (a) => tenant(a.tenant).adminKey.lock(),
+    admin_key_requests: async (a) => (await tenant(a.tenant).adminKey.requests()).map(({ id, device, reason }) => ({ id, device, reason })),
+    answer_admin_key: (a) => tenant(a.tenant).adminKey.answer({ id: a.id }, a.allow),
+    set_recovery_contacts: (a) => tenant(a.tenant).recovery.setContacts(a.names),
+    remove_recovery_contacts: (a) => tenant(a.tenant).recovery.removeContacts(),
+    people_to_help: (a) => tenant(a.tenant).recovery.peopleToHelp(),
+    help_to_recover: (a) => tenant(a.tenant).recovery.help(a.name),
+    create_recovery_sheet: (a) => tenant(a.tenant).recovery.createSheet({ password: a.sheet_password }),
+    remove_recovery_sheets: (a) => tenant(a.tenant).recovery.removeSheets(),
+    async recovery_protection(a) {
+      const { devices, hasContacts, hasSheet, isProtected } = await tenant(a.tenant).recovery.protection()
+      return { devices, contacts: hasContacts, sheet: hasSheet, protected: isProtected }
+    },
+    recover: (a) => keep(a.tenant, async (at) => Tenant.recover(at, { password: await secret(a.password), device: a.device, help: a.help, server: a.server })),
     databases: async (a) => (await tenant(a.tenant).databases()).map(({ name, unsent }) => ({ name, unsent: Number(unsent) })),
     delete_database: (a) => tenant(a.tenant).deleteDatabase(a.name, { unsentToo: a.unsent_too }),
     async delete_from_device(a) {
@@ -142,7 +163,7 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
     remove_file: (a, db) => db.removeFile(a.id, a.file),
   }
   /** What answers without anything, so that a question with an answer never gets this instead. */
-  const silent = new Set(['close', 'decide', 'add_own_device', 'remove_own_device', 'delete_database', 'delete_from_device', 'update_doc', 'edit_doc', 'delete_doc', 'undelete_doc', 'restore_doc', 'enable_fields', 'enable_search', 'save_file', 'remove_file'])
+  const silent = new Set(['close', 'decide', 'add_own_device', 'remove_own_device', 'ask_for_admin_key', 'open_admin_key', 'lock_admin_key', 'answer_admin_key', 'set_recovery_contacts', 'remove_recovery_contacts', 'remove_recovery_sheets', 'delete_database', 'delete_from_device', 'update_doc', 'edit_doc', 'delete_doc', 'undelete_doc', 'restore_doc', 'enable_fields', 'enable_search', 'save_file', 'remove_file'])
 
   async function ask(question) {
     try {

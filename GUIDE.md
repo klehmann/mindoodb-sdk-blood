@@ -172,6 +172,28 @@ On one that is in: `run(team.add_own_device(request))?`. Then on the new one, on
 `run(team.enter_at("https://db.example.com", password))?`. Whoever has that device can read all that this person can, so take the text from its
 screen, or compare the code of `read_request` first. `own_devices` lists them, `remove_own_device` ends it.
 
+**An administrator with more than one device.** At first only the device that founded the tenant has the administrator's key. Split, any two devices
+of the person open it together:
+
+```blood
+let sheet = run(laptop.share_admin_key())?   // after a second device was added. Print sheet.code: nobody can show it again
+```
+
+From then on, whatever only an administrator can do needs the open key. `ask_for_admin_key("Let Ben in")` asks the other devices, `admin_key_requests`
+and `answer_admin_key(id, true)` answer there once the person agreed, and after a `sync` on both sides `admin_key()` is `.Open` for five minutes.
+`open_admin_key(code)` takes the printed code instead. After a device was lost, open the key, remove the device and split it again.
+
+**When all devices are lost,** nobody can bring a person back afterwards, not even the administrator. Two ways work if they are chosen in time:
+
+```blood
+let _ = run(annas.set_recovery_contacts(["Ben Miller/Acme", "Cleo Jones/Acme", "Dora Lee/Acme"]))?   // any two of them together
+let paper = run(annas.create_recovery_sheet("a long password"))?                                       // to print
+```
+
+When Anna has lost her devices, two of the people call `help_to_recover("Anna Smith/Acme")`, send her the `text` and tell her the `password` on the
+phone. `recover("Anna's new Mac", [first, second], password)` on the new device brings everything back. It takes the paper as the only help, too.
+`recovery_protection()` says what a person has of this. The same two people could also read what Anna can, so they should be people she trusts.
+
 **Another person, without a link.** The same `request_to_join`, but the administrator calls `read_request(text)`, compares the code, and then
 `decide(request.id, true)`.
 
