@@ -74,8 +74,8 @@ priv fn request(r: mindoodb.JoinRequest, mut v: native.View<Msg>, k: Look) {
         v.text("code", r.code, native.Style { font_size: 22.0, font: .Mono, weight: .Bold, color: k.blood })
         v.text("note", "Let them in if their phone shows the same code.", k.note())
         v.row("answers", native.Style { gap: 10.0 }) { v =>
-            v.button("yes", "Let in", .Decide(r.id.clone(), true), native.Style { flex: 1.0, ..k.button() })
-            v.button("no", "Refuse", .Decide(r.id.clone(), false), native.Style { flex: 1.0, ..k.quiet() })
+            v.button("yes", "Let in", .Decide(r.clone(), true), native.Style { flex: 1.0, ..k.button() })
+            v.button("no", "Refuse", .Decide(r.clone(), false), native.Style { flex: 1.0, ..k.quiet() })
         }
     }
 }

@@ -8,7 +8,7 @@ REPO=klehmann/mindoodb-sdk-blood
 FROM=${MINDOODB_LIBRARY_FROM:-https://github.com/$REPO/releases/download/$VERSION}
 # Written by scripts/release.sh.
 SUMS='
-macos-arm64 dd9a290b4956c4bfb5cac3e39dc4af64be65285ef1a38d088303ce82665c8a15
+macos-arm64 1512c25f34a8a8e9ace4ca60e3f6fc436a20427d5a7d16265aeee5493122e602
 '
 to=${1:-mindoodb-lib}
 platform=$(uname -s)-$(uname -m)

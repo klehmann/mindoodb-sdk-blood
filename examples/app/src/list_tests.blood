@@ -82,7 +82,7 @@ test "requests to join are shown, and yes lets them in" {
     t.reply("mindoodb", 200, SHARED)
     assert t.text("nav/list/page/top/request-r1/code") == "1234-5678"
     t.tap("nav/list/page/top/request-r1/answers/yes")
-    assert t.called("mindoodb", "tell") == home().decide("r1", true).args()
+    assert t.called("mindoodb", "tell") == home().decide_request(mindoodb.JoinRequest { id: "r1", name: "", device: "", code: "" }, true).args()
     assert !t.has("nav/list/page/top/request-r1")
 }
 

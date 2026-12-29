@@ -52,7 +52,7 @@ pub enum Msg {
     Publish
     Invite
     Send
-    Decide(str, bool)
+    Decide(mindoodb.JoinRequest, bool)
     Dismiss
 }
 
@@ -118,8 +118,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .Publish => { s.work = .Publish }
         .Invite => { s.work = .Invite }
         .Send => cmds.share(s.invitation)
-        .Decide(id, yes) => {
-            tell(mut cmds, home().decide(id, yes))
+        .Decide(request, yes) => {
+            tell(mut cmds, home().decide_request(request, yes))
             s.requests = []
         }
         .Dismiss => { s.problem = "" }
