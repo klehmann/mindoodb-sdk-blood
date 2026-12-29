@@ -24,11 +24,11 @@ test "a document is written, changed inside, found and deleted" {
     provide { std.sys.Host, mindoodb_direct.Library } {
         let dir = std.r#test.TempDir.with_prefix("mindoodb")?
         defer dir.close_quiet()
-        assert mindoodb_direct.Library.abi() == 2
+        assert mindoodb_direct.Library.abi() == 3
         let t = mindoodb.tenant(dir.join("tenant")?)
         assert mindoodb_direct.run(t.status())?.at() == .New
         let now = mindoodb_direct.run(t.create("Test", "Anna/Test", secret()))?
-        assert now.at() == .Open && now.admin && now.label == "Test" && now.server == ""
+        assert now.at() == .Open && now.is_admin && now.label == "Test" && now.server == ""
         assert (try mindoodb_direct.run(t.open(secret()))).is_err()
 
         let people = t.database("people")
@@ -45,12 +45,12 @@ test "a document is written, changed inside, found and deleted" {
         count.add(mindoodb.at("likes"), 2)
         count.add(mindoodb.at("likes"), 1)
         let _ = mindoodb_direct.run(people.edit(id, count))?
-        assert mindoodb_direct.run(people.find<Likes>(id))? == .Some(Likes { likes: 3 })
+        assert mindoodb_direct.run(people.document<Likes>(id))? == .Some(Likes { likes: 3 })
         // From somebody who had the old text on the screen.
         let late = mindoodb.Edits.since(seen)
         late.splice(mindoodb.at("note"), 0, 3, "ONE")
         let _ = mindoodb_direct.run(people.edit(id, late))?
-        assert mindoodb_direct.run(people.find<Person>(id))? == .Some(Person { name: "Ada", address: Place { city: "Köln", zip: "53111" }, tags: ["b", "c"], note: "ONE two three" })
+        assert mindoodb_direct.run(people.document<Person>(id))? == .Some(Person { name: "Ada", address: Place { city: "Köln", zip: "53111" }, tags: ["b", "c"], note: "ONE two three" })
         let _ = mindoodb_direct.run(t.close())?
 
         // It is still there, and only with the password.
@@ -61,7 +61,7 @@ test "a document is written, changed inside, found and deleted" {
         let found = mindoodb_direct.run(people.query<Line>(mindoodb.Query {}))?
         assert found.rows == [mindoodb.Doc { id: id.clone(), fields: Line { name: "Ada" } }]
         let _ = mindoodb_direct.run(people.delete(id))?
-        assert mindoodb_direct.run(people.find<Person>(id))?.is_none()
+        assert mindoodb_direct.run(people.document<Person>(id))?.is_none()
         let _ = mindoodb_direct.run(t.close())?
     }
 }
@@ -74,7 +74,7 @@ test "a long answer comes whole, and mistakes are told" {
         let db = t.database("long")
         let long = std.text.repeat("abcdefghij", 5000)
         let id = mindoodb_direct.run(db.create(Line { name: long.clone() }))?
-        assert mindoodb_direct.run(db.find<Line>(id))? == .Some(Line { name: long })
+        assert mindoodb_direct.run(db.document<Line>(id))? == .Some(Line { name: long })
         assert (try mindoodb_direct.run(db.query<Line>(mindoodb.Query { filter: .Some(mindoodb.filter("7")) }))).is_err()
         assert (try mindoodb_direct.run(mindoodb.Ask<mindoodb.Done> { json: "{\"m\":\"panic\"}" })).is_err()
         assert (try mindoodb_direct.run(mindoodb.Ask<mindoodb.Done> { json: "no json" })).is_err()
@@ -113,12 +113,12 @@ test "queries filter, sort, search and come in pages, and views have categories 
         for (title, country, year) in [("The Sea", "Spain", 2001u64), ("Blue Sky", "France", 1999u64), ("Deep Sea", "France", 2010u64)] {
             let _ = mindoodb_direct.run(films.create(Film { title: title.clone(), country: country.clone(), year }))?
         }
-        let after = mindoodb.Query { filter: .Some(mindoodb.greater("year", 2000u64)), sort_by: [mindoodb.Sort { field: "year", descending: true }] }
+        let after = mindoodb.Query { filter: .Some(mindoodb.gt("year", 2000u64)), sort_by: [mindoodb.Sort.descending("year")] }
         let found = mindoodb_direct.run(films.query<Film>(after))?.rows
         assert found.len() == 2 && found[0].fields.title == "Deep Sea"
-        let page = mindoodb_direct.run(films.query<Film>(mindoodb.Query { sort_by: [mindoodb.Sort { field: "title" }], limit: .Some(1), offset: 1 }))?.rows
+        let page = mindoodb_direct.run(films.query<Film>(mindoodb.Query { sort_by: [mindoodb.Sort.ascending("title")], limit: .Some(1), offset: 1 }))?.rows
         assert page.len() == 1 && page[0].fields.title == "Deep Sea"
-        let french = mindoodb.all([mindoodb.contains("title", "SEA"), mindoodb.equal("country", "Spain").not()])
+        let french = mindoodb.and([mindoodb.contains("title", "SEA"), mindoodb.eq("country", "Spain").not()])
         assert mindoodb_direct.run(films.query<Film>(mindoodb.Query { filter: .Some(french) }))?.rows.len() == 1
 
         let _ = mindoodb_direct.run(films.enable_search(["title"]))?
@@ -150,16 +150,16 @@ test "older versions can be read and come back, and files are kept" {
         let page = mindoodb_direct.run(db.history(id, 0, 1))?
         assert page.changes.len() == 1 && page.next == .Some(1)
         let first = mindoodb_direct.run(db.history(id, 0, 50))?.changes[0].clone()
-        assert mindoodb_direct.run(db.find_after<Line>(id, first))? == .Some(Line { name: "first" })
+        assert mindoodb_direct.run(db.document_after<Line>(id, first))? == .Some(Line { name: "first" })
         let _ = mindoodb_direct.run(db.restore(id, first))?
-        assert mindoodb_direct.run(db.find<Line>(id))? == .Some(Line { name: "first" })
+        assert mindoodb_direct.run(db.document<Line>(id))? == .Some(Line { name: "first" })
 
         let from = dir.join("from.txt")?
         let to = dir.join("to.txt")?
         let content = std.text.repeat("0123456789", 300000)
         std.sys.write_text(from, content)?
         let file = mindoodb_direct.run(db.add_file(id, from, "note.txt", "text/plain"))?
-        assert mindoodb_direct.run(db.files(id))? == [mindoodb.File { id: file.clone(), name: "note.txt", mime_type: "text/plain", size: 3000000 }]
+        assert mindoodb_direct.run(db.files(id))? == [mindoodb.Attachment { id: file.clone(), file_name: "note.txt", mime_type: "text/plain", size: 3000000 }]
         let _ = mindoodb_direct.run(db.save_file(id, file, to))?
         assert std.sys.Fs.read_text(to)? == content
         assert (try mindoodb_direct.run(db.add_file(id, "/nowhere", "x", "text/plain"))).is_err()
@@ -178,7 +178,7 @@ test "a request to join is a text, and what is on this device is listed and dele
         let asked = mindoodb_direct.run(new.request_to_join("Anna/Test", "Phone", secret()))?
         assert asked.at() == .Waiting && asked.request.starts_with("mdb://join-request/")
         let read = mindoodb_direct.run(t.read_request(asked.request))?
-        assert read.device == "Phone" && read.own_name && !read.proven && read.code == asked.code && read.problems.is_empty()
+        assert read.device == "Phone" && read.is_own_name && !read.is_proven && read.code == asked.code && read.problems.is_empty()
         assert mindoodb_direct.run(t.can_add_devices())? && mindoodb_direct.run(t.own_devices())?.is_empty()
         // There is no server.
         assert (try mindoodb_direct.run(t.add_own_device(asked.request))).is_err()
@@ -192,5 +192,232 @@ test "a request to join is a text, and what is on this device is listed and dele
         assert (try mindoodb_direct.run(t.delete_from_device(false))).is_err()
         let _ = mindoodb_direct.run(t.delete_from_device(true))?
         assert mindoodb_direct.run(t.status())?.at() == .New
+    }
+}
+
+test "groups, limits and rules, and what that means here" {
+    provide { std.sys.Host, mindoodb_direct.Library } {
+        let dir = std.r#test.TempDir.with_prefix("mindoodb")?
+        defer dir.close_quiet()
+        let t = made(dir)?
+        let admin = t.administration()
+        let members = mindoodb_direct.run(admin.members())?
+        assert members.len() == 1 && members[0].is_me && members[0].devices.len() == 1 && members[0].devices[0].is_this
+        assert (try mindoodb_direct.run(admin.remove_member("Anna/Test", .Some(members[0].devices[0].clone()), true))).is_err()
+        assert (try mindoodb_direct.run(admin.remove_member("Nobody/Test"))).is_err()
+
+        let _ = checked(admin.add_to_group("Editors", ["Anna/Test", "Ben/Test"]))?
+        let _ = checked(admin.remove_from_group("Editors", ["Ben/Test"]))?
+        assert mindoodb_direct.run(admin.groups())? == [mindoodb.MemberGroup { name: "editors", members: ["cn=Anna/o=Test"] }]
+
+        assert mindoodb_direct.run(admin.access())?.is_none()
+        let _ = checked(admin.set_access(mindoodb.Access { change: false, delete: false }))?
+        assert mindoodb_direct.run(admin.access(.Some("notes")))? == .Some(mindoodb.Access { change: false, delete: false })
+        let notes = t.database("notes")
+        let id = mindoodb_direct.run(notes.create(Line { name: "x" }))?
+        assert !mindoodb_direct.run(notes.can(.Change, .Some(id.clone())))? && mindoodb_direct.run(notes.can(.Create))?
+        let rule = mindoodb.AccessRule {
+            operation: .Change, database: "notes", groups: ["Editors"]
+            conditions: mindoodb.conditions([mindoodb.condition("name", "equals", "x"), mindoodb.condition_on("name", "exists")])
+        }
+        let number = mindoodb_direct.run(admin.set_rule(rule))?
+        let rules = mindoodb_direct.run(admin.rules())?
+        assert rules.len() == 1 && rules[0].id == number && rules[0].groups == ["Editors"] && rules[0].operation == .Change
+        assert rules[0].conditions.contains("equals")
+        assert mindoodb_direct.run(notes.can(.Change, .Some(id.clone())))?
+        assert mindoodb_direct.run(notes.can_write(.Change, .Some(id.clone()), Line { name: "y" }))?
+        let _ = checked(admin.delete_rule(number))?
+        assert !mindoodb_direct.run(notes.can(.Change, .Some(id.clone())))?
+        let _ = checked(admin.clear_access())?
+        assert mindoodb_direct.run(admin.access())?.is_none()
+        let _ = checked(admin.delete_group("Editors"))?
+        assert mindoodb_direct.run(admin.groups())?.is_empty()
+
+        let _ = checked(admin.set_allowed_databases(.Some(["notes"])))?
+        assert mindoodb_direct.run(admin.allowed_databases())? == .Some(["notes"])
+        let _ = checked(admin.set_allowed_databases(.None))?
+        assert mindoodb_direct.run(admin.allowed_databases())?.is_none()
+        let order = mindoodb_direct.run(admin.purge("notes", [id.clone()], .Some("old")))?
+        let purges = mindoodb_direct.run(admin.purges())?
+        assert purges.len() == 1 && purges[0].id == order && purges[0].reason == .Some("old") && purges[0].documents == [id.clone()]
+        assert mindoodb_direct.run(notes.document<Line>(id))?.is_none()
+        let _ = checked(admin.cancel_purge(purges[0]))?
+        let _ = checked(admin.add_to_group("Editors", ["Anna/Test"]))?
+        let _ = checked(admin.set_group_mail("Editors", .Some("editors@example.com")))?
+        assert mindoodb_direct.run(admin.group_mails())? == [mindoodb.GroupMail { group: "editors", address: "editors@example.com" }]
+        assert mindoodb_direct.run(admin.admins())?.is_empty() && mindoodb_direct.run(admin.trusted_servers())?.is_empty()
+        let _ = checked(t.close())?
+    }
+}
+
+@derive(Eq, Show, std.Json)
+struct Model { @std.Json(rename: "denyUse") deny_use: bool = false }
+
+test "keys, readers, and what people get" {
+    provide { std.sys.Host, mindoodb_direct.Library } {
+        let dir = std.r#test.TempDir.with_prefix("mindoodb")?
+        defer dir.close_quiet()
+        let t = made(dir)?
+        let keys = t.keys()
+        let _ = checked(keys.create("board", [], .Some("The board")))?
+        let all = mindoodb_direct.run(keys.all())?
+        assert all.len() == 1 && all[0].id == "board" && all[0].title == "The board" && all[0].is_here && all[0].comment.is_none()
+        let db = t.database("decisions")
+        let id = mindoodb_direct.run(db.create_with_key("board", Line { name: "x" }))?
+        assert mindoodb_direct.run(db.document<Line>(id))? == .Some(Line { name: "x" })
+        assert mindoodb_direct.run(db.readers(id))?.is_none()
+        assert (try mindoodb_direct.run(db.create_with_key("none", Line { name: "x" }))).is_err()
+        assert mindoodb_direct.run(keys.of_database("decisions"))?.is_none()
+        assert (try mindoodb_direct.run(db.create_for(["Nobody/Test"], Line { name: "x" }))).is_err()
+        let mine = mindoodb_direct.run(db.create_for([], Line { name: "only me" }))?
+        let .Some(readers) = mindoodb_direct.run(db.readers(mine))? else { assert false; return }
+        assert readers.len() == 1 && readers[0].label == .Some("cn=Anna/o=Test")
+        assert (try mindoodb_direct.run(db.add_readers(mine, ["Nobody/Test"]))).is_err()
+        let _ = checked(keys.delete("board"))?
+
+        let p = t.provisioning()
+        let app = mindoodb.PublishedApp { id: "crm", title: "CRM", data: "{\"url\":\"https://crm.example.com\"}", audience: mindoodb.Audience { people: ["Anna/Test"] } }
+        let _ = checked(p.publish_app(app))?
+        let mine = mindoodb_direct.run(p.my_apps())?
+        assert mine.len() == 1 && mine[0].id == "crm" && mine[0].data.contains("crm.example.com")
+        let _ = checked(p.withdraw_app("crm"))?
+        assert mindoodb_direct.run(p.apps())?.is_empty()
+        let _ = checked(p.publish_sync_setup(mindoodb.SyncSetup { id: "s", databases: ["customers"], is_required: true, audience: mindoodb.Audience { people: ["Anna/Test"] } }))?
+        assert mindoodb_direct.run(p.my_databases())? == [mindoodb.SyncedDatabase { database: "customers", is_required: true }]
+        assert mindoodb_direct.run(p.sync_setups())?.len() == 1
+        let _ = checked(p.withdraw_sync_setup("s"))?
+        assert mindoodb_direct.run(p.service<Model>(.Llm))?.is_none()
+        let _ = checked(p.set_service(.Llm, .Some(Model { deny_use: true })))?
+        let .Some(model) = mindoodb_direct.run(p.service<Model>(.Llm))? else { assert false; return }
+        assert model.deny_use
+        assert mindoodb_direct.run(t.guests().access())?.is_none()
+        let _ = checked(t.guests().set_access(.Some(mindoodb.GuestAccess { max_days: 30, max_bytes: 1000000 })))?
+        assert mindoodb_direct.run(t.guests().access())? == .Some(mindoodb.GuestAccess { max_days: 30, max_bytes: 1000000 })
+        assert mindoodb_direct.run(t.guests().links())?.is_empty()
+        assert (try mindoodb_direct.run(mindoodb.Guests.read("nonsense"))).is_err()
+        let _ = checked(t.close())?
+    }
+}
+
+@derive(Eq, Show, std.Json)
+struct Price { price: u64 = 0 }
+
+test "drafts, copies, another password and the way back" {
+    provide { std.sys.Host, mindoodb_direct.Library } {
+        let dir = std.r#test.TempDir.with_prefix("mindoodb")?
+        defer dir.close_quiet()
+        let t = made(dir)?
+        let products = t.database("products")
+        let id = mindoodb_direct.run(products.create(Price { price: 10 }))?
+        let draft = mindoodb_direct.run(t.create_draft(.Some("New prices")))?
+        assert mindoodb_direct.run(t.drafts())? == [draft.clone()] && draft.label == .Some("New prices") && draft.created > 0
+        let _ = mindoodb_direct.run(draft.database("products").update(id, Price { price: 12 }))?
+        assert mindoodb_direct.run(products.document<Price>(id))? == .Some(Price { price: 10 })
+        let changes = mindoodb_direct.run(draft.changes())?
+        assert changes.len() == 1 && changes[0].name == "products" && changes[0].changed == 1 && changes[0].docs[0].kind == .Changed
+        let difference = mindoodb_direct.run(draft.difference("products", id))?
+        assert difference.fields == [mindoodb.DraftField { field: "price", before: "10", after: "12" }]
+        assert mindoodb_direct.run(draft.commit())?
+        assert mindoodb_direct.run(products.document<Price>(id))? == .Some(Price { price: 12 }) && mindoodb_direct.run(t.drafts())?.is_empty()
+        let other = mindoodb_direct.run(t.create_draft())?
+        let _ = mindoodb_direct.run(other.discard())?
+        assert mindoodb_direct.run(t.drafts())?.is_empty()
+
+        // Also into another tenant.
+        let second = mindoodb.tenant(dir.join("second")?)
+        let _ = mindoodb_direct.run(second.create("Second", "Ben/Other", secret()))?
+        let there = mindoodb_direct.run(products.copy_document(id, second.database("products")))?
+        assert mindoodb_direct.run(second.database("products").document<Price>(there))? == .Some(Price { price: 12 })
+        let here = mindoodb_direct.run(products.copy_document(id, t.database("archive"), mindoodb.Copying { keep_id: true, history: true }))?
+        assert here == id && mindoodb_direct.run(t.database("archive").history(id))?.changes.len() > 1
+        assert mindoodb_direct.run(products.conflicts(id))?.is_empty()
+
+        // One view over both.
+        let one = mindoodb_direct.run(second.status())?.id
+        let both = mindoodb.Design { columns: [("price", .Sum)], sources: [mindoodb.Source { database: "products", origin: "here" }, mindoodb.Source { database: "products", origin: "there", tenant: .Some(one) }] }
+        let rows = mindoodb_direct.run(products.view<Price>(both, mindoodb.Page { all_open: true }))?.rows
+        assert rows.len() == 2 && rows[0].origin != rows[1].origin
+        let _ = mindoodb_direct.run(second.close())?
+
+        assert mindoodb_direct.run(t.recovery().contacts())?.is_none()
+        assert mindoodb_direct.run(t.admin_key().state())?.access == .Whole
+        assert (try mindoodb_direct.run(t.change_password("guess", "new"))).is_err()
+        let _ = mindoodb_direct.run(t.change_password("secret", "new"))?
+        let _ = mindoodb_direct.run(t.close())?
+        assert (try mindoodb_direct.run(t.open(secret()))).is_err()
+        let _ = mindoodb_direct.run(t.open(.Text("new")))?
+        let _ = mindoodb_direct.run(t.close())?
+    }
+}
+
+@derive(Eq, Show, std.Json)
+struct Order { area: str, amount: f64, customer: str = "", lat: f64 = 0.0, lng: f64 = 0.0 }
+@derive(Eq, Show, std.Json)
+struct Look { area: str = "", icon: Vec<u8> = [], state: str = "", day: str = "", count: i64 = 0 }
+
+test "totals, places, meanings, joins and earlier times" {
+    provide { std.sys.Host, mindoodb_direct.Library } {
+        let dir = std.r#test.TempDir.with_prefix("mindoodb")?
+        defer dir.close_quiet()
+        let t = made(dir)?
+        let ada = mindoodb_direct.run(t.database("customers").create(Line { name: "Ada" }))?
+        let orders = t.database("orders")
+        let ids: Vec<str> = []
+        for (area, amount, lat) in [("north", 1.0f64, 52.5f64), ("south", 2.0, 48.1), ("north", 5.0, 53.5)] {
+            ids.push(mindoodb_direct.run(orders.create(Order { area: area.clone(), amount, customer: ada.clone(), lat, lng: 13.4 }))?)
+        }
+        let sales = mindoodb_direct.run(orders.aggregate<Vec<str>>(mindoodb.Totals { group_by: ["area"], totals: [("revenue", .Sum("amount")), ("most", .Most("amount"))] }))?
+        assert sales.total == 3 && sales.groups.len() == 2
+        assert sales.groups[0].key == ["north"] && sales.groups[0].count == 2 && sales.groups[0].totals.get("revenue")? == 6.0
+        assert sales.groups[0].totals.get("most")? == 5.0
+
+        let none: Vec<str> = []
+        let near = mindoodb_direct.run(orders.query<Order>(mindoodb.Query { geo: .Some(mindoodb.Geo.around(52.52, 13.4, 200000.0)) }))?.rows
+        assert near.len() == 2 && near[0].fields.lat == 52.5 && near[0].distance.is_some()
+        assert mindoodb_direct.run(orders.query<Order>(mindoodb.Query { geo: .Some(mindoodb.Geo.within(48.0, 13.0, 49.0, 14.0).fields("lat", "lng")) }))?.rows.len() == 1
+        assert mindoodb_direct.run(orders.query<Order>(mindoodb.Query { geo: .Some(mindoodb.Geo.closest_to(48.0, 13.4)), sort_by: [mindoodb.Sort.distance()], limit: .Some(1) }))?.rows[0].fields.area == "south"
+
+        let two: Vec<str> = ["south", "west"]
+        let joined = mindoodb.Query { more: [("include", "{\"customer\":{\"db\":\"customers\",\"cardinality\":\"one\",\"localKey\":\"customer\"}}")], filter: .Some(mindoodb.is_one_of("area", two)) }
+        let found = mindoodb_direct.run(orders.query<Order>(joined))?.rows
+        assert found.len() == 1 && found[0].includes.contains("Ada")
+        assert mindoodb_direct.run(orders.query<Order>(mindoodb.Query { filter: .Some(mindoodb.is_one_of("area", none)) }))?.rows.is_empty()
+        assert mindoodb_direct.run(orders.query<Order>(mindoodb.Query { filter: .Some(mindoodb.or([mindoodb.ends_with("area", "uth"), mindoodb.exists("nothing")])) }))?.rows.len() == 1
+
+        let e = mindoodb.Edits.new()
+        e.set(mindoodb.at("meaning"), mindoodb.vector([1.0f32, 0.5f32]))
+        e.set(mindoodb.at("icon"), mindoodb.bytes([1u8, 2u8, 255u8]))
+        e.set(mindoodb.at("state"), mindoodb.atomic("open"))
+        e.set(mindoodb.at("day"), mindoodb.timestamp(0))
+        e.set(mindoodb.at("count"), mindoodb.counter(3))
+        e.add(mindoodb.at("count"), 1)
+        let _ = mindoodb_direct.run(orders.edit(ids[0], e))?
+        assert mindoodb_direct.run(orders.document<Look>(ids[0]))? == .Some(Look { area: "north", icon: [1, 2, 255], state: "open", day: "1970-01-01T00:00:00.000Z", count: 4 })
+        let _ = mindoodb_direct.run(orders.enable_search([], ["meaning"]))?
+        let alike = mindoodb_direct.run(orders.query<Order>(mindoodb.Query { near: .Some(mindoodb.Near { field: "meaning", vector: [1.0, 0.5] }) }))?.rows
+        assert alike.len() == 1 && (alike[0].nearness ?? 0.0) > 0.99
+
+        let all = mindoodb_direct.run(orders.changed_documents<Order>(.None, 2))?
+        assert all.docs.len() < 3 && all.more
+        let rest = mindoodb_direct.run(orders.changed_documents<Order>(.Some(all.next)))?
+        assert all.docs.len() + rest.docs.len() == 3 && !rest.more
+        let before = mindoodb_direct.run(orders.history(ids[1]))?.changes[0].date
+        let _ = mindoodb_direct.run(orders.delete(ids[1]))?
+        assert mindoodb_direct.run(orders.query<Order>())?.rows.len() == 2
+        assert mindoodb_direct.run(orders.as_of(before + 1).document<Order>(ids[1]))?.is_some()
+        assert (try mindoodb_direct.run(orders.as_of(before).delete(ids[0]))).is_err()
+        let gone = mindoodb_direct.run(orders.changed_documents<Order>(.Some(rest.next)))?.docs
+        assert gone.len() == 1 && gone[0].deleted && gone[0].fields.is_none()
+        let _ = mindoodb_direct.run(t.close())?
+    }
+}
+priv fn checked<T: std.Json>(ask: mindoodb.Ask<T>) -> T needs { mindoodb_direct.Library } fails { mindoodb.Failed } {
+    let what = ask.json.clone()
+    match try mindoodb_direct.run(ask) {
+        .Ok(v) => v
+        .Err(e) => {
+            dbg("${e.why} $what")
+            fail e
+        }
     }
 }

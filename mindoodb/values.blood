@@ -1,0 +1,28 @@
+namespace mindoodb
+
+/// A value that JSON does not have, for `Edits.set`. A document that is read has what is written behind each of these.
+@derive(Eq, Show, std.Json)
+pub struct Tagged { @std.Json(rename: "$$mindoo") priv kind: str, @std.Json(raw) priv value: str }
+
+/// A word that is replaced as a whole, such as a status or an id. Other strings are texts, in which the changes of several people come
+/// together letter by letter. Read as `str`.
+pub fn atomic(word: str) -> Tagged { Tagged { kind: "atomic", value: q(word) } }
+/// A number that several people count up and down at the same time, see `Edits.add`. Read as `i64`.
+pub fn counter(start: i64 = 0) -> Tagged { Tagged { kind: "counter", value: "$start" } }
+/// A date, in milliseconds since 1970. Read as `str`, such as `2026-01-31T00:00:00.000Z`.
+pub fn timestamp(ms: i64) -> Tagged { Tagged { kind: "timestamp", value: "$ms" } }
+/// A few bytes, such as an icon. Larger ones are better off as a file. Read as `Vec<u8>`.
+pub fn bytes(data: [u8]) -> Tagged { Tagged { kind: "bytes", value: q(base64(data)) } }
+/// What a model made of a text or a picture, for `Query.near`.
+pub fn vector(numbers: Vec<f32>) -> Tagged {
+    let all: Vec<u8> = []
+    for n in numbers {
+        let bits = n.to_bits()
+        for shift in [0u32, 8u32, 16u32, 24u32] { all.push(((bits >> shift) & 0xff).to_u8()) }
+    }
+    bytes(all.view_of())
+}
+
+fn base64(data: [u8]) -> str { std.enc.base64_str(data, .Standard) }
+/// Empty if it is none.
+fn from_base64(text: str) -> Vec<u8> { std.enc.base64_decode_vec(std.bytes.of_str(text).view_of(), .Standard) catch { _ => [] } }

@@ -13,10 +13,14 @@ pub const MODULE: str = "mindoodb"
 
 /// What MindooDB says when something does not work.
 @derive(Eq, Show, std.Json)
-pub struct Failed { pub why: str }
+pub struct Failed {
+    pub why: str
+    /// Only of what a guest does with a link: the PIN was wrong, or the link does not work any more.
+    pub refused: Option<GuestRefused> = .None
+}
 
 @derive(std.Json)
-struct Reply { @std.Json(raw) ok: str = "null", error: str = "" }
+struct Reply { @std.Json(raw) ok: str = "null", error: str = "", refused: Option<GuestRefused> = .None }
 
 /// The arguments for `v.call` and `cmds.call`.
 pub fn Ask.args<T>(a: Ask<T>) -> str { "[${a.json}]" }
@@ -24,7 +28,7 @@ pub fn Ask.args<T>(a: Ask<T>) -> str { "[${a.json}]" }
 /// Reads what came back.
 pub fn Ask.read<T: std.Json>(a: Ask<T>, reply: str) -> std.Result<T, Failed> {
     let r = std.json.decode<Reply>(reply) catch { e => return .Err(Failed { why: "MindooDB answered something strange: $e" }) }
-    if !r.error.is_empty() { return .Err(Failed { why: r.error }) }
+    if !r.error.is_empty() { return .Err(Failed { why: r.error, refused: r.refused }) }
     .Ok(std.json.decode<T>(r.ok) catch { e => return .Err(Failed { why: "The answer is not what was expected: $e" }) })
 }
 

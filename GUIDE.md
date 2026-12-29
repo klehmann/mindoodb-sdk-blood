@@ -105,9 +105,12 @@ on devices that were offline for weeks. All steps of one `edit` happen or none.
 | `append`, `insert`, `take` | Items of a list |
 | `write` | A text shall read like this. Only what differs is stored, so two people can write in it |
 | `splice` | For an editor that knows what was typed where |
-| `add` | Counts, and counts of others are added. Only for numbers that `add` made itself |
+| `add` | Counts, and counts of others are added. Only for numbers that `add` or `counter` made |
 
-> **`replace` overwrites whole fields.** If Anna changes `address.city` and Ben `address.zip` at the same time, and both use `replace`, one
+`set` takes what `std.Json` can write, and for what JSON does not have `mindoodb.atomic("open")` (a word that never merges), `counter(0)`,
+`timestamp(ms)`, `bytes(data)` and `vector(numbers)`.
+
+> **`update` overwrites whole fields.** If Anna changes `address.city` and Ben `address.zip` at the same time, and both use `update`, one
 > of them loses the change. The same goes for lists and long texts. Use it only for fields that always change as a whole.
 
 An editor for a long text reads `run(db.text(id, mindoodb.at("note")))` first and writes with `mindoodb.Edits.since(seen)`: what others wrote
@@ -117,24 +120,45 @@ since then stays.
 
 ```blood
 let open = mindoodb.Query {
-    filter: .Some(mindoodb.all([mindoodb.equal("done", false), mindoodb.greater("year", 2000u64)]))
-    sort_by: [mindoodb.Sort { field: "title" }]
+    filter: .Some(mindoodb.and([mindoodb.eq("done", false), mindoodb.gt("year", 2000u64)]))
+    sort_by: [mindoodb.Sort.ascending("title")]
     limit: .Some(50)
 }
 let found = run(films.query<Film>(open))?
 ```
 
-- `query` answers from summaries. They leave objects inside of a document out, unless `enable_fields(["address.city"])` names them at the
-  start. `find` always has the whole document.
+- `query` answers from summaries. They leave objects inside of a document out, unless `enable_queries(["address.city"])` names them at the
+  start. `document` always has the whole document.
 - `enable_search(["title"])` at the start, then `search("words", 20)`, or `text` in a `Query`.
-- `view` groups by categories, with sums, page by page: a `Design` names the columns, a `Page` says what is open.
+- `view` groups by categories, with sums, page by page: a `Design` names the columns, a `Page` says what is open. With `sources` it is one view
+  over several databases, also of other tenants that are open here: take `Status.id` of those.
+- `aggregate` counts and adds up by fields, without the documents.
+- `near` in a `Query` finds what is similar, by vectors that a model of yours made: `enable_search([], ["meaning"])` at the start. `geo` finds
+  by place: `Geo.around(lat, lng, meters)`, `Geo.closest_to` and `Geo.within` for a part of a map.
+- `more` in a `Query` takes the rest as JSON, such as `include`, which brings documents of other databases along, into `Doc.includes`. See
+  [the queries of MindooDB](https://github.com/klehmann/MindooDB/blob/main/docs/adhoc-queries.md).
+- `changed_documents` gives what changed since the last time, to keep something else up to date, such as a search index of the system.
 
 ## History and files
 
-`history(id, from, limit)` lists the changes of a document, `find_after` reads it as it was after one of them, and `restore` brings that back
-as a new change.
+`history(id, from, limit)` lists the changes of a document, `document_after` reads it as it was after one of them, and `restore` brings that
+back as a new change. `team.database("list").as_of(ms)` is the whole database as it was at a time, for reading, queries and views. `conflicts`
+lists the fields that two people set at the same time without knowing of each other.
 
 Files belong to a document and go from and to paths, so they can be of any size: `add_file`, `files`, `save_file`, `remove_file`.
+
+## Drafts
+
+A draft is a copy to try something out. Nobody else sees it, and it stays when the program ends:
+
+```blood
+let draft = run(team.create_draft(.Some("New prices")))?
+let _ = run(draft.database("products").update(id, Price { price: 12 }))?
+for database in run(draft.changes())? { print("${database.name}: ${database.changed} changed") }
+let _ = run(draft.commit())?                                        // or draft.discard()
+```
+
+`drafts()` lists them. `difference` says which fields of a document changed. `commit` and `discard` also take one database, or some documents of it.
 
 ## Sync
 
@@ -150,16 +174,29 @@ let done = run(team.sync(["list"]))?
 meanwhile. `offline` and `why` tell when one failed: try again after a while. `examples/cli/main.blood` and `examples/app/src` do that.
 
 A sync takes long the first time. A program starts it with `mindoodb_direct.start(ask)` and hears of the end from `mindoodb_direct.next(..)`.
+`cancel_sync` ends it early.
+
+**Without a server,** devices that are in the tenant can sync with each other:
+
+```blood
+let _ = run(team.start_direct("Anna's computer", .Everywhere))?    // .Network: only in the same network
+for device in run(team.devices())? {
+    if device.is_nearby { let _ = run(team.sync_with(device, ["list"]))? }
+}
+```
+
+They have to have synced with a server once after the first `start_direct`, to know of each other. `stop_direct` ends it, and so does the end of
+the program.
 
 ## Let others in
 
-**With a link.** The administrator makes one with `invite()`, or with `invite_person("Ben Miller/Acme")` for one person. The other device asks:
+**With a link.** The administrator makes one with `invite()`, or with `invite(7, .Some("Ben Miller/Acme"))` for one person and seven days. The other device asks:
 
 ```blood
-let status = run(team.join(mindoodb.Joining { link, name: "Ben Miller/Acme", device: "Ben's Mac" }, password))?
+let status = run(team.ask_to_join(mindoodb.Joining { link, name: "Ben Miller/Acme", device: "Ben's Mac" }, password))?
 ```
 
-It shows `status.code`. The administrator sees the same code in `join_requests()`, compares it, and calls `decide(request.id, true)`.
+It shows `status.code`. The administrator sees the same code in `join_requests()`, compares it, and calls `decide_request(request, true)`.
 Meanwhile the other device calls `enter(password)` every 15 seconds until it is `.Open`.
 
 **Another device of your own, without an administrator.** On the new one:
@@ -169,33 +206,70 @@ let status = run(team.request_to_join("Anna Smith/Acme", "Anna's Mac", password)
 ```
 
 On one that is in: `run(team.add_own_device(request))?`. Then on the new one, once with the address of the server:
-`run(team.enter_at("https://db.example.com", password))?`. Whoever has that device can read all that this person can, so take the text from its
+`run(team.enter(password, "https://db.example.com"))?`. Whoever has that device can read all that this person can, so take the text from its
 screen, or compare the code of `read_request` first. `own_devices` lists them, `remove_own_device` ends it.
 
 **An administrator with more than one device.** At first only the device that founded the tenant has the administrator's key. Split, any two devices
 of the person open it together:
 
 ```blood
-let sheet = run(laptop.share_admin_key())?   // after a second device was added. Print sheet.code: nobody can show it again
+let sheet = run(laptop.admin_key().share())?   // after a second device was added. Print sheet.code: nobody can show it again
 ```
 
-From then on, whatever only an administrator can do needs the open key. `ask_for_admin_key("Let Ben in")` asks the other devices, `admin_key_requests`
-and `answer_admin_key(id, true)` answer there once the person agreed, and after a `sync` on both sides `admin_key()` is `.Open` for five minutes.
-`open_admin_key(code)` takes the printed code instead. After a device was lost, open the key, remove the device and split it again.
+From then on, whatever only an administrator can do needs the open key. `admin_key().ask("Let Ben in")` asks the other devices, `requests()`
+and `answer(request, true)` answer there once the person agreed, and after a `sync` on both sides `state()` is `.Open` for five minutes.
+`open(code)` takes the printed code instead. After a device was lost, open the key, remove the device and split it again.
 
 **When all devices are lost,** nobody can bring a person back afterwards, not even the administrator. Two ways work if they are chosen in time:
 
 ```blood
-let _ = run(annas.set_recovery_contacts(["Ben Miller/Acme", "Cleo Jones/Acme", "Dora Lee/Acme"]))?   // any two of them together
-let paper = run(annas.create_recovery_sheet("a long password"))?                                       // to print
+let _ = run(annas.recovery().set_contacts(["Ben Miller/Acme", "Cleo Jones/Acme", "Dora Lee/Acme"]))?   // any two of them together
+let paper = run(annas.recovery().create_sheet("a long password"))?                                        // to print
 ```
 
-When Anna has lost her devices, two of the people call `help_to_recover("Anna Smith/Acme")`, send her the `text` and tell her the `password` on the
+When Anna has lost her devices, two of the people call `recovery().help("Anna Smith/Acme")`, send her the `text` and tell her the `password` on the
 phone. `recover("Anna's new Mac", [first, second], password)` on the new device brings everything back. It takes the paper as the only help, too.
-`recovery_protection()` says what a person has of this. The same two people could also read what Anna can, so they should be people she trusts.
+`recovery().protection()` says what a person has of this. The same two people could also read what Anna can, so they should be people she trusts.
 
 **Another person, without a link.** The same `request_to_join`, but the administrator calls `read_request(text)`, compares the code, and then
-`decide(request.id, true)`.
+`decide_request(request, true)`.
+
+## Who may do what
+
+`team.administration()` has what administrators do. What they set applies on every device after its next sync, and on the server:
+
+```blood
+let administration = team.administration()
+let _ = run(administration.add_to_group("Editors", ["Ben Miller/Acme"]))?
+let _ = run(administration.set_access(mindoodb.Access { change: false, delete: false }))?      // for everybody, in all databases
+let _ = run(administration.set_rule(mindoodb.AccessRule {
+    operation: .Change, database: "notes", groups: ["Editors"], author: true
+}))?
+```
+
+- `can(.Change, .Some(id))` of a database says whether the person at this device may do something: for a button that is missing otherwise.
+- A rule can depend on fields: `conditions: mindoodb.conditions([mindoodb.condition("status", "equals", "open")])`.
+- `members()` lists people and their devices. `remove_member(name)` takes somebody out, `remove_member(name, .None, true)` also has their devices
+  delete the tenant at their next sync.
+- More administrators: `request_to_be_admin` there, `add_admin` here. `purge` has documents deleted everywhere, `set_allowed_databases` names the
+  databases there may be.
+
+**Documents only for some people.** `create_for(["Ben Miller/Acme"], fields)` makes a document that only they and the person at this device can
+read, not even the administrator. `readers`, `add_readers` and `remove_readers` change that. For whole databases, `team.keys()` makes keys that only
+some people have: `create`, `share`, and `set_for_database`.
+
+**Guests** need no tenant. An administrator allows links with `team.guests().set_access(..)`. Then `create_read_link` gives a link to a copy of one
+document, and `create_upload_link` one to hand documents in:
+
+```blood
+let options = mindoodb.GuestLinkOptions { name: "Anna Smith", pin: "4711", days: 7 }
+let link = run(team.guests().create_read_link("offers", id, options))?.link
+let offer = run(mindoodb.Guests.open<Offer>(link, "4711"))?                 // the guest. A wrong PIN: Failed.refused
+```
+
+**For all in the tenant,** `team.provisioning()` publishes apps, the databases that devices shall sync, and settings for services.
+
+**Another password** for this device: `change_password(old, new)`.
 
 ## What is on this device
 
@@ -207,7 +281,8 @@ The server and others keep what they have.
 
 - Only Blood 0.0.23 and Blood Native 0.2.1. For programs, only macOS on Apple silicon.
 - `run` waits, and with it its thread. In an app nothing can wait, which is why the answers are messages.
-- Not here yet, though MindooDB has it: drafts, sync directly between devices, another password, roles and rights.
+- Not here, though other SDKs of MindooDB have it: documents and databases as an archive, words in files, files as streams instead of paths, and
+  going through a view with a navigator. Views come in pages.
 - A server allows a device about ten tries to enter a minute.
 - In an app, tests with `blood-native test` have no database: they check what is asked and what an answer does.
 - Not with Expo Go and not on the web.

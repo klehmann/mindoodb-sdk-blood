@@ -1,6 +1,6 @@
 {
   "name": "mindoodb-blood-native",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "private": true,
   "description": "MindooDB for apps in Blood Native: the module that answers what the Blood package mindoodb asks",
   "license": "Apache-2.0",
@@ -26,7 +26,7 @@
     "blood-native": "0.2.1",
     "expo-file-system": "*",
     "expo-secure-store": "*",
-    "mindoodb-react-native": "0.0.6",
+    "mindoodb-react-native": "0.0.7",
     "react-native": "*"
   }
 }

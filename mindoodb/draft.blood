@@ -1,0 +1,53 @@
+namespace mindoodb
+
+/// Changes that stay on this device until somebody has looked at them. Its databases show the live documents with those changes, and
+/// work like any other one.
+@derive(Eq, Show, std.Json)
+pub struct Draft {
+    pub tenant: Tenant
+    pub id: str
+    pub label: Option<str> = .None
+    /// Milliseconds since 1970.
+    @std.Json(rename: "createdAt") pub created: i64
+}
+@derive(Copy, Eq, Show, std.Json)
+pub enum DraftKind {
+    @std.Json(rename: "created") Created
+    @std.Json(rename: "changed") Changed
+    @std.Json(rename: "deleted") Deleted
+    @std.Json(rename: "unchanged") Unchanged
+}
+@derive(Eq, Show, std.Json)
+pub struct DraftDocument { @std.Json(rename: "docId") pub id: str, pub kind: DraftKind }
+@derive(Eq, Show, std.Json)
+pub struct DraftChanges {
+    /// Of the database.
+    @std.Json(rename: "dbId") pub name: str
+    pub docs: Vec<DraftDocument> = []
+    pub created: u64 = 0
+    pub changed: u64 = 0
+    pub deleted: u64 = 0
+}
+/// `before` and `after` are JSON, and empty where there is no such field.
+@derive(Eq, Show, std.Json)
+pub struct DraftField { pub field: str, @std.Json(raw) pub before: str = "", @std.Json(raw) pub after: str = "" }
+@derive(Eq, Show, std.Json)
+pub struct DraftDifference { pub kind: DraftKind, pub fields: Vec<DraftField> = [] }
+
+pub fn Tenant.create_draft(t: Tenant, label: Option<str> = .None) -> Ask<Draft> { t.ask("create_draft", ",\"label\":${json(label)}") }
+/// The oldest first.
+pub fn Tenant.drafts(t: Tenant) -> Ask<Vec<Draft>> { t.ask("drafts", "") }
+
+priv fn Draft.ask<T>(d: Draft, method: str, more: str) -> Ask<T> { d.tenant.ask(method, ",\"draft\":${q(d.id)}$more") }
+pub fn Draft.database(d: Draft, name: str) -> Database { d.tenant.database("draft:${d.id}/$name") }
+/// What it changed, by database.
+pub fn Draft.changes(d: Draft, database: Option<str> = .None) -> Ask<Vec<DraftChanges>> { d.ask("draft_changes", ",\"name\":${json(database)}") }
+/// The fields of a document that differ from the live one.
+pub fn Draft.difference(d: Draft, database: str, document: str) -> Ask<DraftDifference> { d.ask("draft_difference", ",\"name\":${q(database)},\"id\":${q(document)}") }
+/// Moves the changes into the live documents, all or those of a database or of some documents in it, and the next sync sends them. Gives
+/// whether nothing is left, and with that the draft has ended.
+pub fn Draft.commit(d: Draft, database: Option<str> = .None, documents: Option<Vec<str>> = .None) -> Ask<bool> { d.ask("commit_draft", ",\"name\":${json(database)},\"ids\":${json(documents)}") }
+/// Drops the changes. Without a database the draft ends.
+pub fn Draft.discard(d: Draft, database: Option<str> = .None, documents: Option<Vec<str>> = .None) -> Ask<Done> {
+    d.ask("discard_draft", ",\"name\":${json(database)},\"ids\":${json(documents)},\"done\":true")
+}

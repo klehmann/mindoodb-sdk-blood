@@ -1,0 +1,41 @@
+namespace mindoodb
+
+/// The way back for a person who has lost all devices, see `Tenant.recovery`. It has to be chosen before.
+@derive(Eq)
+pub struct Recovery { priv tenant: Tenant }
+pub fn Tenant.recovery(t: Tenant) -> Recovery { Recovery { tenant: t.clone() } }
+
+/// For a person who has lost their devices: the text to send, and the password to say in another way, such as on the phone.
+@derive(Eq, Show, std.Json)
+pub struct Help { pub text: str, pub password: str }
+@derive(Eq, Show, std.Json)
+pub struct RecoveryContacts {
+    pub names: Vec<str> = []
+    /// Milliseconds since 1970.
+    pub since: i64 = 0
+    /// False if an administrator has withdrawn it: then name them again.
+    @std.Json(rename: "isActive") pub is_active: bool = false
+}
+/// What would be left after this device was lost. Without `is_protected` nobody could bring the person back.
+@derive(Copy, Eq, Show, std.Json)
+pub struct RecoveryProtection {
+    /// Of the person, with this one.
+    pub devices: u64 = 0
+    @std.Json(rename: "hasContacts") pub has_contacts: bool = false
+    @std.Json(rename: "hasSheet") pub has_sheet: bool = false
+    @std.Json(rename: "isProtected") pub is_protected: bool = false
+}
+
+/// Any two of these people can bring the person back from now on, and could also act as them if they agreed to. Replaces an
+/// earlier choice.
+pub fn Recovery.set_contacts(r: Recovery, names: Vec<str>) -> Ask<Done> { r.tenant.arrange("setRecoveryContacts", ",\"members\":${json(names)}") }
+pub fn Recovery.contacts(r: Recovery) -> Ask<Option<RecoveryContacts>> { r.tenant.manage("recoveryContacts", "") }
+pub fn Recovery.remove_contacts(r: Recovery) -> Ask<Done> { r.tenant.arrange("removeRecoveryContacts", "") }
+/// Who has named the person at this device.
+pub fn Recovery.people_to_help(r: Recovery) -> Ask<Vec<str>> { r.tenant.manage("peopleToHelp", "") }
+/// Only after talking to them: others may pretend to have lost a device.
+pub fn Recovery.help(r: Recovery, name: str) -> Ask<Help> { r.tenant.manage("helpToRecover", ",\"name\":${q(name)}") }
+/// A text to print that brings the person back together with this password of at least 8 characters. Earlier ones are worthless then.
+pub fn Recovery.create_sheet(r: Recovery, password: str) -> Ask<str> { r.tenant.manage("createRecoverySheet", ",\"password\":${q(password)}") }
+pub fn Recovery.remove_sheets(r: Recovery) -> Ask<Done> { r.tenant.arrange("removeRecoverySheets", "") }
+pub fn Recovery.protection(r: Recovery) -> Ask<RecoveryProtection> { r.tenant.manage("recoveryProtection", "") }

@@ -1,0 +1,239 @@
+namespace mindoodb
+
+/// Who is in the tenant, in which groups, and what they may do, see `Tenant.administration`. Members can read all of it, only
+/// administrators can change it, and others get it with the next `sync` on both sides.
+@derive(Eq)
+pub struct Administration { priv tenant: Tenant }
+pub fn Tenant.administration(t: Tenant) -> Administration { Administration { tenant: t.clone() } }
+
+/// Somebody who was let into the tenant, also after they were removed.
+@derive(Eq, Show, std.Json)
+pub struct Member {
+    pub name: str
+    /// The person at this device.
+    @std.Json(rename: "isMe") pub is_me: bool = false
+    /// Those that name the person. A group can be in others.
+    pub groups: Vec<str> = []
+    pub devices: Vec<MemberDevice> = []
+}
+@derive(Eq, Show, std.Json)
+pub struct MemberDevice {
+    pub id: str
+    pub label: str = ""
+    /// It gets nothing any more: an administrator removed it, or the person did.
+    @std.Json(rename: "isRemoved") pub is_removed: bool = false
+    /// It shall delete the tenant when it connects next.
+    @std.Json(rename: "shallWipe") pub shall_wipe: bool = false
+    @std.Json(rename: "isThis") pub is_this: bool = false
+}
+@derive(Eq, Show, std.Json)
+pub struct MemberGroup { pub name: str, pub members: Vec<str> = [] }
+
+/// Everybody who was let in, also those who were removed.
+pub fn Administration.members(a: Administration) -> Ask<Vec<Member>> { a.tenant.manage("members", "") }
+/// Takes one device away from somebody, or all. It gets nothing any more, and nothing new from it counts. It keeps what it has, unless
+/// it shall `wipe` it: then it deletes the tenant when it connects next.
+pub fn Administration.remove_member(a: Administration, name: str, device: Option<MemberDevice> = .None, wipe: bool = false) -> Ask<Done> {
+    a.tenant.arrange("removeMember", ",\"name\":${q(name)},\"device\":${of_device(device)},\"wipe\":$wipe")
+}
+/// As long as the device has not connected. It stays removed.
+pub fn Administration.cancel_wipe(a: Administration, name: str, device: Option<MemberDevice> = .None) -> Ask<Done> {
+    a.tenant.arrange("cancelWipe", ",\"name\":${q(name)},\"device\":${of_device(device)}")
+}
+priv fn of_device(device: Option<MemberDevice>) -> str { if device is .Some(d) { q(d.id) } else { "null" } }
+
+pub fn Administration.groups(a: Administration) -> Ask<Vec<MemberGroup>> { a.tenant.manage("groups", "") }
+/// Makes the group if there is none. Members are people, other groups, or `*/Acme` for all of Acme.
+pub fn Administration.add_to_group(a: Administration, group: str, members: Vec<str>) -> Ask<Done> { a.tenant.arrange("addToGroup", ",\"group\":${q(group)},\"members\":${json(members)}") }
+pub fn Administration.remove_from_group(a: Administration, group: str, members: Vec<str>) -> Ask<Done> { a.tenant.arrange("removeFromGroup", ",\"group\":${q(group)},\"members\":${json(members)}") }
+/// Rules that name it stay.
+pub fn Administration.delete_group(a: Administration, group: str) -> Ask<Done> { a.tenant.arrange("deleteGroup", ",\"group\":${q(group)}") }
+
+// ---- rights
+
+/// What a rule is about.
+@derive(Copy, Eq, Show, std.Json)
+pub enum AccessOperation {
+    @std.Json(rename: "create") Create
+    @std.Json(rename: "change") Change
+    @std.Json(rename: "delete") Delete
+    @std.Json(rename: "undelete") Undelete
+    /// Shortens what has to be read of a long history.
+    @std.Json(rename: "snapshot") Snapshot
+    @std.Json(rename: "read") Read
+    /// Documents of others, where people otherwise only see their own.
+    @std.Json(rename: "readOthers") ReadOthers
+    /// Leaving a document for people in a database that one cannot read.
+    @std.Json(rename: "deposit") Deposit
+    /// Language models, in apps that have some.
+    @std.Json(rename: "useAi") UseAi
+    @std.Json(rename: "useVoice") UseVoice
+}
+/// What people may do where no rule says otherwise.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Access {
+    pub create: bool = true
+    pub change: bool = true
+    pub delete: bool = true
+    pub undelete: bool = true
+    pub read: bool = true
+    /// False: people only see the documents that they created.
+    @std.Json(rename: "readOthers") pub read_others: bool = true
+}
+/// Allows or forbids something to some people. Whatever forbids wins.
+@derive(Eq, Show, std.Json)
+pub struct AccessRule {
+    /// Empty: a new one gets its own.
+    pub id: str = ""
+    pub operation: AccessOperation
+    /// `*` for all. To read and to leave documents also the start of a name with a `*`.
+    pub database: str
+    pub allow: bool = true
+    /// Names, or `*/Acme` for all of Acme.
+    pub people: Vec<str> = []
+    pub groups: Vec<str> = []
+    pub everyone: bool = false
+    pub admins: bool = false
+    /// Whoever created the document.
+    pub author: bool = false
+    /// Only for documents that meet all of them, see `conditions`. The server cannot read documents, so the devices of the others check it.
+    @std.Json(raw) pub conditions: str = "null"
+    pub description: Option<str> = .None
+    /// Only for `Deposit`: for how many people one document may be.
+    @std.Json(rename: "maxRecipients") pub max_recipients: Option<u32> = .None
+    /// Only for `Deposit`: how the ids of the documents may start.
+    @std.Json(rename: "idPrefixes") pub id_prefixes: Option<Vec<str>> = .None
+}
+/// For `AccessRule.conditions`: `mindoodb.condition("status", "equals", "open")`. Others are `notEquals`, `contains`, `containsAny`,
+/// `containsAll`, `gt`, `gte`, `lt`, `lte` and `memberOfFieldGroup`.
+@derive(Eq)
+pub struct AccessCondition { priv json: str }
+pub fn condition<T: std.Json>(field: str, op: str, value: T) -> AccessCondition { AccessCondition { json: "{\"key\":${q(field)},\"op\":${q(op)},\"value\":${json(value)}}" } }
+/// For `exists`, `notExists` and `unchanged`.
+pub fn condition_on(field: str, op: str) -> AccessCondition { AccessCondition { json: "{\"key\":${q(field)},\"op\":${q(op)}}" } }
+pub fn conditions(all: Vec<AccessCondition>) -> str {
+    let parts: Vec<str> = []
+    for c in all { parts.push(c.json.clone()) }
+    "[${std.text.join(parts, ",")}]"
+}
+
+/// `.None`: there are no limits, everybody may do everything, and no rule counts. A new tenant begins like that. For a database with
+/// what counts for all, where it has nothing of its own.
+pub fn Administration.access(a: Administration, database: Option<str> = .None) -> Ask<Option<Access>> { a.tenant.manage("access", ",\"database\":${json(database)}") }
+/// What people may do where no rule says otherwise. Without a database it is for all of them, and switches limits on: only then those
+/// of a database and rules count.
+pub fn Administration.set_access(a: Administration, access: Access, database: Option<str> = .None) -> Ask<Done> {
+    a.tenant.arrange("setAccess", ",\"database\":${json(database)},\"access\":${json(access)}")
+}
+/// Switches all limits off, also rules. With a database: it is like the others again.
+pub fn Administration.clear_access(a: Administration, database: Option<str> = .None) -> Ask<Done> { a.tenant.arrange("setAccess", ",\"database\":${json(database)},\"access\":null") }
+pub fn Administration.rules(a: Administration) -> Ask<Vec<AccessRule>> { a.tenant.manage("rules", "") }
+/// Adds a rule, or replaces the one with this id. Gives the id.
+pub fn Administration.set_rule(a: Administration, rule: AccessRule) -> Ask<str> { a.tenant.manage("setRule", ",\"rule\":${json(rule)}") }
+pub fn Administration.delete_rule(a: Administration, id: str) -> Ask<Done> { a.tenant.arrange("deleteRule", ",\"id\":${q(id)}") }
+
+// ---- further administrators
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AdminStatus {
+    /// The time has not come.
+    @std.Json(rename: "scheduled") Scheduled
+    @std.Json(rename: "active") Active
+    /// Active, and the end is set.
+    @std.Json(rename: "ending") Ending
+    @std.Json(rename: "ended") Ended
+}
+/// Somebody whom the founder of the tenant made an administrator, at one device. Times are in milliseconds since 1970.
+@derive(Eq, Show, std.Json)
+pub struct Admin {
+    pub id: str
+    pub name: str
+    /// What the device is called.
+    pub label: str = ""
+    pub status: AdminStatus
+    pub from: i64
+    pub until: Option<i64> = .None
+    @std.Json(rename: "isThis") pub is_this: bool = false
+}
+/// Who asks to become an administrator.
+@derive(Eq, Show, std.Json)
+pub struct AdminRequest {
+    pub name: str
+    pub label: str = ""
+    /// To compare with the one on their screen.
+    pub code: str
+}
+/// Makes this device a key of its own to administer the tenant with. Send the answer to whoever founded the tenant, who gives it to
+/// `add_admin`. It counts after a `sync` there and then here. Asking again gives the same key. `device` is what people call this
+/// device, `password` that of the tenant here: in an app with `.Keychain` it is that one.
+pub fn Administration.request_to_be_admin(a: Administration, device: str, password: Password) -> Ask<str> {
+    a.tenant.ask("request_to_be_admin", ",\"device\":${q(device)},\"password\":${password.json()}")
+}
+/// Who asks. Compare the code with the one on their screen before `add_admin`.
+pub fn Administration.read_admin_request(a: Administration, request: str) -> Ask<AdminRequest> { a.tenant.manage("readAdminRequest", ",\"request\":${q(request)}") }
+/// They may do all that the founder can, but not make others administrators or decide which servers are trusted. `from`: not before
+/// that time.
+pub fn Administration.add_admin(a: Administration, request: str, from: Option<i64> = .None) -> Ask<Done> { a.tenant.arrange("addAdmin", ",\"request\":${q(request)},\"from\":${json(from)}") }
+/// Those whom the founder added, also after their time is over.
+pub fn Administration.admins(a: Administration) -> Ask<Vec<Admin>> { a.tenant.manage("admins", "") }
+/// From `date` on, or at once, what they do as administrator does not count any more. What they did stays.
+pub fn Administration.end_admin(a: Administration, admin: Admin, date: Option<i64> = .None) -> Ask<Done> { a.tenant.arrange("endAdmin", ",\"id\":${q(admin.id)},\"at\":${json(date)}") }
+/// Takes the end back, also one that has passed: then they are administrator again from now on.
+pub fn Administration.resume_admin(a: Administration, admin: Admin) -> Ask<Done> { a.tenant.arrange("resumeAdmin", ",\"id\":${q(admin.id)}") }
+
+// ---- databases and servers
+
+/// Documents that all devices and servers erase.
+@derive(Eq, Show, std.Json)
+pub struct Purge {
+    pub id: str
+    pub database: str
+    pub documents: Vec<str> = []
+    pub reason: Option<str> = .None
+    pub date: i64
+}
+/// A server that says when it received something.
+@derive(Eq, Show, std.Json)
+pub struct TrustedServer {
+    pub id: str
+    /// `.None` if nobody noted it.
+    pub url: Option<str> = .None
+}
+/// Erases documents with their history and files, here at once, and on servers and all other devices when they sync. Nothing brings
+/// them back. Gives the id of the order.
+pub fn Administration.purge(a: Administration, database: str, documents: Vec<str>, reason: Option<str> = .None) -> Ask<str> {
+    a.tenant.manage("purge", ",\"database\":${q(database)},\"documents\":${json(documents)},\"reason\":${json(reason)}")
+}
+/// What administrators had erased, the latest first.
+pub fn Administration.purges(a: Administration) -> Ask<Vec<Purge>> { a.tenant.manage("purges", "") }
+/// For devices and servers that have not done it yet. What is erased stays erased there, but a device that still has a document
+/// brings it back.
+pub fn Administration.cancel_purge(a: Administration, purge: Purge) -> Ask<Done> { a.tenant.arrange("cancelPurge", ",\"id\":${q(purge.id)}") }
+/// `.None`: everybody in the tenant can start a database.
+pub fn Administration.allowed_databases(a: Administration) -> Ask<Option<Vec<str>>> { a.tenant.manage("allowedDatabases", "") }
+/// From now on, everybody, also administrators, can only open and sync these databases. What is there already in others stays where it
+/// is. `.None`: all.
+pub fn Administration.set_allowed_databases(a: Administration, databases: Option<Vec<str>>) -> Ask<Done> { a.tenant.arrange("setAllowedDatabases", ",\"databases\":${json(databases)}") }
+/// Those whose word counts for when something was written, see `Database.as_of` with `confirmed`. `publish` adds the server of the tenant.
+pub fn Administration.trusted_servers(a: Administration) -> Ask<Vec<TrustedServer>> { a.tenant.manage("trustedServers", "") }
+/// Asks the server at this address for its key. Only for whoever founded the tenant.
+pub fn Administration.trust_server(a: Administration, url: str) -> Ask<Done> { a.tenant.arrange("trustServer", ",\"url\":${q(url)}") }
+/// Its word does not count any more for what comes from now on.
+pub fn Administration.distrust_server(a: Administration, server: TrustedServer) -> Ask<Done> { a.tenant.arrange("distrustServer", ",\"id\":${q(server.id)}") }
+
+// ---- mail of groups
+
+@derive(Eq, Show, std.Json)
+pub struct GroupMail { pub group: str, pub address: str }
+/// Its databases are `tmail_<id>` for mail and `tcal_<id>` for appointments, which only the group can read. Others can put something in.
+@derive(Eq, Show, std.Json)
+pub struct TeamMailbox { pub group: str, pub id: str }
+/// Where mail for all members of a group goes.
+pub fn Administration.group_mails(a: Administration) -> Ask<Vec<GroupMail>> { a.tenant.manage("groupMails", "") }
+/// `.None` takes the address away.
+pub fn Administration.set_group_mail(a: Administration, group: str, address: Option<str>) -> Ask<Done> { a.tenant.arrange("setGroupMail", ",\"group\":${q(group)},\"address\":${json(address)}") }
+pub fn Administration.team_mailboxes(a: Administration) -> Ask<Vec<TeamMailbox>> { a.tenant.manage("teamMailboxes", "") }
+/// Gives a group the databases of a `TeamMailbox`. Gives the id. One that is there stays.
+pub fn Administration.create_team_mailbox(a: Administration, group: str) -> Ask<str> { a.tenant.manage("createTeamMailbox", ",\"group\":${q(group)}") }
+/// Nobody can read its databases any more.
+pub fn Administration.remove_team_mailbox(a: Administration, group: str) -> Ask<Done> { a.tenant.arrange("removeTeamMailbox", ",\"group\":${q(group)}") }

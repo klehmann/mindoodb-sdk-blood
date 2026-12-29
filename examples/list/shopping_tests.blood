@@ -8,6 +8,6 @@ test "links are read with and without their beginning" {
 test "checking and renaming only touch their field" {
     let t = mindoodb.tenant("home")
     assert add(t, "  ", 1).is_none()
-    assert check(t, "a", true).json == r#"{"m":"edit_doc","tenant":"home","db":"list","id":"a","steps":[{"do":"set","field":["done"],"value":true}],"since":""}"#
+    assert check(t, "a", true).json == r#"{"m":"edit_doc","tenant":"home","db":"list","id":"a","steps":[{"do":"set","field":["done"],"value":true}],"since":"","done":true}"#
     assert rename(t, "a", "Oat milk").json.contains(r#"{"do":"write","field":["title"],"text":"Oat milk"}"#)
 }

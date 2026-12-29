@@ -31,7 +31,7 @@ test "a link opens the app and asks to join" {
     t.open_link("mindoolist://join/s=a%2Fb&t=1")
     t.type_text("welcome/name", "Ben")
     t.tap("welcome/join")
-    assert t.called("mindoodb", "ask") == home().join(mindoodb.Joining { link: "s=a%2Fb&t=1", name: "Ben/Shopping", device: "iPhone of Ben" }, .Keychain).args()
+    assert t.called("mindoodb", "ask") == home().ask_to_join(mindoodb.Joining { link: "s=a%2Fb&t=1", name: "Ben/Shopping", device: "iPhone of Ben" }, .Keychain).args()
     t.reply("mindoodb", 200, WAITING)
     assert t.text("waiting/code") == "1234-5678"
     t.reply("mindoodb", 200, WAITING)

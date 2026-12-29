@@ -7,7 +7,8 @@
 //! An answer is written to the buffer of the caller. What they return is its length in the lower half. If it does not fit, the
 //! upper half is a ticket and nothing is written: `mdb_take` gets it into a buffer that is large enough.
 use anyhow::{bail, Context, Result};
-use mindoodb_core::app::{App, JoinRequest, OwnDevice};
+use mindoodb_core::app::{App, Device, JoinRequest, OwnDevice};
+use mdb_iroh::Reach;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -68,6 +69,15 @@ impl Ask {
     fn number(&self, name: &str, otherwise: usize) -> usize {
         self.0[name].as_u64().map_or(otherwise, |n| n as usize)
     }
+    fn yes(&self, name: &str) -> bool {
+        self.0[name].as_bool().unwrap_or(false)
+    }
+    fn texts(&self, name: &str) -> Vec<&str> {
+        self.0[name].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+    }
+    fn some(&self, name: &str) -> Option<Vec<&str>> {
+        self.0[name].is_array().then(|| self.texts(name))
+    }
     fn dir(&self) -> Result<&Path> {
         self.text("tenant").map(Path::new)
     }
@@ -108,7 +118,8 @@ impl Ask {
             "code": code.unwrap_or_default(),
             "request": if app.is_none() { App::waiting_request(self.dir()?)? } else { None }.unwrap_or_default(),
             "label": app.as_ref().map(|a| a.label()).transpose()?.unwrap_or_default(),
-            "admin": app.as_ref().is_some_and(|a| a.admin().is_some()),
+            "id": app.as_ref().map(|a| a.tenant().id().to_string()).unwrap_or_default(),
+            "isAdmin": app.as_ref().is_some_and(|a| a.admin().is_some()),
             "server": app.and_then(|a| a.server()).unwrap_or_default(),
         }))
     }
@@ -127,8 +138,16 @@ fn close(name: &str) {
     let app = lock(&ALL.tenants).remove(name);
     drop(app);
 }
+fn device(d: OwnDevice) -> Value {
+    json!({ "id": d.id, "label": d.label, "code": d.code })
+}
+/// With what the Blood package needs to go on with it.
+fn draft(ask: &Ask, mut d: Value) -> Value {
+    d["tenant"] = json!({ "dir": ask.0["tenant"] });
+    d
+}
 fn request(r: JoinRequest) -> Value {
-    json!({ "id": r.id, "name": r.name, "device": r.device, "code": r.code, "proven": r.is_proven, "own_name": r.is_own_name, "problems": r.problems })
+    json!({ "id": r.id, "name": r.name, "device": r.device, "code": r.code, "isProven": r.is_proven, "isOwnName": r.is_own_name, "problems": r.problems })
 }
 
 /// JSON, often as the core wrote it.
@@ -157,55 +176,37 @@ fn answer(ask: &Ask) -> Result<String> {
             ask.app()?.publish(ask.text("url")?, user)?;
             ask.state()?.to_string()
         }
-        "invite" => quoted(ask.app()?.invite(None, 7, ask.maybe("person"))?),
+        "invite" => quoted(ask.app()?.invite(None, ask.number("days", 7) as u32, ask.maybe("person"))?),
         "join_requests" => ask.app()?.join_requests()?.into_iter().map(request).collect::<Value>().to_string(),
         "read_request" => request(ask.app()?.read_request(ask.text("request")?)?).to_string(),
-        "decide" => nothing(ask.app()?.decide_join_request(ask.text("id")?, ask.0["accept"].as_bool().unwrap_or(false))?),
+        "decide_request" => nothing(ask.app()?.decide_join_request(ask.text("id")?, ask.yes("accept"))?),
         "can_add_devices" => ask.app()?.can_add_devices()?.to_string(),
         "add_own_device" => nothing(ask.app()?.add_own_device(ask.text("request")?)?),
-        "own_devices" => {
-            let one = |d: OwnDevice| json!({ "id": d.id, "label": d.label, "code": d.code });
-            ask.app()?.own_devices()?.into_iter().map(one).collect::<Value>().to_string()
-        }
+        "own_devices" => ask.app()?.own_devices()?.into_iter().map(device).collect::<Value>().to_string(),
         "remove_own_device" => nothing(ask.app()?.remove_own_device(ask.text("id")?)?),
-        "admin_key" => {
-            let k = json!(ask.app()?.admin_key()?);
-            json!({ "access": k["access"], "until": k["until"].as_i64().unwrap_or(0), "devices": k["devices"] }).to_string()
+        // All that administrators do, keys, guests and recovery: the core reads the request itself.
+        "manage" => ask.app()?.manage(&ask.json("request"))?,
+        "request_to_be_admin" => {
+            let what = json!({ "do": "requestToBeAdmin", "label": ask.text("device")?, "password": ask.password()? });
+            ask.app()?.manage(&what.to_string())?
         }
-        "share_admin_key" => json!(ask.app()?.share_admin_key()?).to_string(),
-        "ask_for_admin_key" => nothing(ask.app()?.ask_for_admin_key(ask.text("reason")?)?),
-        "open_admin_key" => nothing(ask.app()?.open_admin_key(ask.text("code")?)?),
-        "lock_admin_key" => nothing(ask.app()?.lock_admin_key()),
-        "admin_key_requests" => {
-            let one = |r: Value| json!({ "id": r["id"], "device": r["device"], "reason": r["reason"] });
-            ask.app()?.admin_key_requests()?.into_iter().map(|r| one(json!(r))).collect::<Value>().to_string()
-        }
-        "answer_admin_key" => nothing(ask.app()?.answer_admin_key_request(ask.text("id")?, ask.0["allow"].as_bool().unwrap_or(false))?),
-        "set_recovery_contacts" => {
-            let names: Vec<&str> = ask.0["names"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            nothing(ask.app()?.set_recovery_contacts(&names)?)
-        }
-        "remove_recovery_contacts" => nothing(ask.app()?.remove_recovery_contacts()?),
-        "people_to_help" => json!(ask.app()?.people_to_help()?).to_string(),
-        "help_to_recover" => json!(ask.app()?.help_to_recover(ask.text("name")?)?).to_string(),
-        "create_recovery_sheet" => quoted(ask.app()?.create_recovery_sheet(ask.text("sheet_password")?)?),
-        "remove_recovery_sheets" => nothing(ask.app()?.remove_recovery_sheets()?),
-        "recovery_protection" => {
-            let p = ask.app()?.recovery_protection()?;
-            json!({ "devices": p.devices, "contacts": p.has_contacts, "sheet": p.has_sheet, "protected": p.is_protected }).to_string()
-        }
+        "guest" => guest(ask)?,
+        "change_password" => nothing(ask.app()?.change_password(ask.text("from")?, ask.text("to")?)?),
         "recover" => ask
             .keep(|dir| App::recover_with(dir, ask.password()?, ask.text("device")?, &ask.json("help"), ask.maybe("server")))?
             .to_string(),
         "databases" => ask.app()?.databases()?.into_iter().map(|d| json!({ "name": d.name, "unsent": d.unsent })).collect::<Value>().to_string(),
-        "delete_database" => nothing(ask.app()?.delete_database(ask.text("name")?, ask.0["unsent_too"].as_bool().unwrap_or(false))?),
+        "delete_database" => nothing(ask.app()?.delete_database(ask.text("name")?, ask.yes("unsent_too"))?),
         "delete_from_device" => {
-            ask.app()?.delete_tenant(ask.0["anyway"].as_bool().unwrap_or(false))?;
+            ask.app()?.delete_tenant(ask.yes("anyway"))?;
             nothing(close(ask.text("tenant")?))
         }
         "sync" => {
-            let dbs: Vec<&str> = ask.0["dbs"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            let done = ask.app()?.sync(&dbs);
+            let dbs = ask.texts("dbs");
+            let done = match ask.maybe("with") {
+                Some(device) => ask.app()?.sync_device(device, &dbs, &|_| ()),
+                None => ask.app()?.sync(&dbs),
+            };
             // An administrator had it deleted from this device, and nothing works with it any more.
             if done.is_err() && !App::is_in(ask.dir()?) {
                 close(ask.text("tenant")?);
@@ -213,6 +214,43 @@ fn answer(ask: &Ask) -> Result<String> {
             let s = done?;
             json!({ "received": s.received, "sent": s.sent }).to_string()
         }
+
+        "cancel_sync" => nothing(ask.app()?.cancel_sync()),
+        "start_direct" => {
+            let reach = match ask.text("reach")? {
+                "everywhere" => Reach::Everywhere,
+                "network" => Reach::Network,
+                "machine" => Reach::Machine,
+                other => bail!("there is no reach `{other}`"),
+            };
+            nothing(mdb_iroh::start(&ask.app()?, reach, ask.text("label")?)?)
+        }
+        "stop_direct" => nothing(ask.app()?.stop_direct()),
+        "is_direct" => ask.app()?.is_direct().to_string(),
+        "devices" => {
+            let one = |d: Device| json!({ "id": d.id, "name": d.name, "label": d.label, "isMine": d.is_mine, "isNearby": d.is_nearby });
+            ask.app()?.devices()?.into_iter().map(one).collect::<Value>().to_string()
+        }
+
+        // ---- drafts
+        "create_draft" => {
+            let app = ask.app()?;
+            let id = app.create_draft(ask.maybe("label"))?;
+            let all: Vec<Value> = serde_json::from_str(&app.drafts()?)?;
+            let new = all.into_iter().find(|d| d["id"] == *id).context("the draft is gone")?;
+            draft(ask, new).to_string()
+        }
+        "drafts" => {
+            let all: Vec<Value> = serde_json::from_str(&ask.app()?.drafts()?)?;
+            all.into_iter().map(|d| draft(ask, d)).collect::<Value>().to_string()
+        }
+        "draft_changes" => ask.app()?.draft_changes(ask.text("draft")?, ask.maybe("name"))?,
+        "draft_difference" => ask.app()?.draft_diff(ask.text("draft")?, ask.text("name")?, ask.text("id")?)?,
+        "commit_draft" => {
+            let done = ask.app()?.commit_draft(ask.text("draft")?, ask.maybe("name"), ask.some("ids").as_deref())?;
+            serde_json::from_str::<Value>(&done)?["finished"].to_string()
+        }
+        "discard_draft" => nothing(ask.app()?.discard_draft(ask.text("draft")?, ask.maybe("name"), ask.some("ids").as_deref())?),
 
         // ---- documents
         "create_doc" => quoted(ask.app()?.create_doc(ask.text("db")?, &ask.json("fields"))?),
@@ -234,11 +272,27 @@ fn answer(ask: &Ask) -> Result<String> {
         }
         "restore_doc" => doc().and_then(|(app, db, id)| app.restore_doc(db, id, ask.text("change")?)).map(nothing)?,
 
+        // Readers, copies and conflicts: the core reads the request itself.
+        "documents" => {
+            let mut what = ask.0["request"].clone();
+            if let Some(other) = ask.maybe("other") {
+                let to = lock(&ALL.tenants).get(other).cloned().context("the tenant to copy to is not open")?;
+                what["tenant"] = json!(to.tenant().id());
+            }
+            ask.app()?.documents(ask.text("db")?, &what.to_string())?
+        }
+        "changed_documents" => ask.app()?.changes_since(ask.text("db")?, ask.maybe("since"), ask.number("limit", 200).max(1))?,
+
         // ---- finding them
         "query" => ask.app()?.query(ask.text("db")?, &ask.json("query"))?,
         "view" => ask.app()?.view(ask.text("db")?, &ask.json("design"), &ask.json("page"))?,
-        "enable_fields" => nothing(ask.app()?.set_fields(ask.text("db")?, &ask.json("config"))?),
-        "enable_search" => nothing(ask.app()?.set_search(ask.text("db")?, &ask.json("config"))?),
+        "aggregate" => ask.app()?.aggregate(ask.text("db")?, &ask.json("query"))?,
+        "enable_queries" => nothing(ask.app()?.set_fields(ask.text("db")?, &json!({ "include": ask.0["fields"] }).to_string())?),
+        "enable_search" => {
+            // As the other SDKs: without files, for only this device.
+            let search = json!({ "include": ask.0["fields"], "vectors": ask.0["vectors"], "attachments": false, "enabled": false });
+            nothing(ask.app()?.set_search(ask.text("db")?, &search.to_string())?)
+        }
         "search" => ask.app()?.search(ask.text("db")?, ask.text("words")?, ask.number("limit", 50))?,
 
         // ---- files, always by a path: they may be large
@@ -272,6 +326,22 @@ fn answer(ask: &Ask) -> Result<String> {
         other => bail!("there is no `{other}`"),
     })
 }
+/// A guest whose PIN is wrong, or whose link does not work any more.
+#[derive(Debug)]
+struct Refused(Value);
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.0["message"])
+    }
+}
+impl std::error::Error for Refused {}
+fn guest(ask: &Ask) -> Result<String> {
+    let done: Value = serde_json::from_str(&App::guest(&ask.json("request"))?)?;
+    match done.get("refused") {
+        Some(r) => Err(Refused(r.clone()).into()),
+        None => Ok(done.to_string()),
+    }
+}
 /// The path is only there when all of it is.
 fn save(app: Arc<App>, db: &str, id: &str, file: &str, path: &Path) -> Result<()> {
     const PIECE: u64 = 1 << 20;
@@ -299,8 +369,14 @@ fn save(app: Arc<App>, db: &str, id: &str, file: &str, path: &Path) -> Result<()
 /// `"ok":..` or `"error":".."`
 fn respond(request: &[u8]) -> String {
     let work = || -> Result<String> { answer(&Ask(serde_json::from_slice(request).context("the request is not JSON")?)) };
+    let nothing = |r: &[u8]| serde_json::from_slice::<Value>(r).is_ok_and(|v| v["done"] == true);
     let why = match catch_unwind(AssertUnwindSafe(work)) {
+        Ok(Ok(_)) if nothing(request) => return "\"ok\":{}".into(),
         Ok(Ok(v)) => return format!("\"ok\":{v}"),
+        Ok(Err(e)) if e.is::<Refused>() => {
+            let r = &e.downcast_ref::<Refused>().expect("just looked").0;
+            return format!("\"error\":{},\"refused\":{r}", r["message"]);
+        }
         Ok(Err(e)) => format!("{e:#}"),
         Err(p) => {
             let why = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned());
@@ -379,5 +455,5 @@ pub unsafe extern "C" fn mdb_next(wait_ms: u32, out: *mut u8, room: usize) -> u6
 /// Of this interface. A caller made for another one should stop.
 #[no_mangle]
 pub extern "C" fn mdb_abi() -> u32 {
-    2
+    3
 }

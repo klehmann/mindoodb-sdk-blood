@@ -1,0 +1,70 @@
+namespace mindoodb
+
+/// What administrators decide for the programs of the people, see `Tenant.provisioning`: which apps they get, which databases they have on
+/// their devices, and which services programs may use. MindooDB Haven follows it, and so can yours. No server enforces it.
+@derive(Eq)
+pub struct Provisioning { priv tenant: Tenant }
+pub fn Tenant.provisioning(t: Tenant) -> Provisioning { Provisioning { tenant: t.clone() } }
+
+/// Who something is for. `*/Acme` is no person here: use a group.
+@derive(Eq, Show, std.Json)
+pub struct Audience {
+    pub people: Vec<str> = []
+    pub groups: Vec<str> = []
+    @std.Json(rename: "exceptPeople") pub except_people: Vec<str> = []
+    @std.Json(rename: "exceptGroups") pub except_groups: Vec<str> = []
+}
+/// An app that people get.
+@derive(Eq, Show, std.Json)
+pub struct PublishedApp {
+    pub id: str
+    pub version: str = ""
+    pub title: str = ""
+    pub comment: Option<str> = .None
+    /// How the program registers it, as JSON. In MindooDB Haven, what it exports for an app.
+    @std.Json(raw) pub data: str = "null"
+    pub audience: Audience = Audience {}
+}
+/// Databases that people have on their devices.
+@derive(Eq, Show, std.Json)
+pub struct SyncSetup {
+    pub id: str
+    pub title: str = ""
+    pub comment: Option<str> = .None
+    pub databases: Vec<str> = []
+    /// People cannot change it. Otherwise it is what they start with.
+    @std.Json(rename: "isRequired") pub is_required: bool = false
+    pub audience: Audience = Audience {}
+}
+@derive(Eq, Show, std.Json)
+pub struct SyncedDatabase { pub database: str, @std.Json(rename: "isRequired") pub is_required: bool = false }
+/// What programs work with outside of the tenant.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Service {
+    /// Language models: `allowedEndpoints`, `defaultEndpoint`, `denyUse`, `voice`.
+    @std.Json(rename: "llm") Llm
+    /// Calls: `gatewayUrl`, `mediaUrls`.
+    @std.Json(rename: "media") Media
+    /// Websites for events and bookings: `gatewayUrl`, `eventsUrl`, `bookingUrl`.
+    @std.Json(rename: "events") Events
+}
+
+/// All that administrators hand out.
+pub fn Provisioning.apps(p: Provisioning) -> Ask<Vec<PublishedApp>> { p.tenant.manage("apps", "") }
+/// Those for the person at this device.
+pub fn Provisioning.my_apps(p: Provisioning) -> Ask<Vec<PublishedApp>> { p.tenant.manage("myApps", "") }
+/// Takes the place of one with this id.
+pub fn Provisioning.publish_app(p: Provisioning, app: PublishedApp) -> Ask<Done> { p.tenant.arrange("publishApp", ",\"app\":${json(app)}") }
+pub fn Provisioning.withdraw_app(p: Provisioning, id: str) -> Ask<Done> { p.tenant.arrange("withdrawApp", ",\"id\":${q(id)}") }
+pub fn Provisioning.sync_setups(p: Provisioning) -> Ask<Vec<SyncSetup>> { p.tenant.manage("syncSetups", "") }
+/// What the person at this device shall have, for `Tenant.sync`.
+pub fn Provisioning.my_databases(p: Provisioning) -> Ask<Vec<SyncedDatabase>> { p.tenant.manage("myDatabases", "") }
+/// Takes the place of one with this id.
+pub fn Provisioning.publish_sync_setup(p: Provisioning, setup: SyncSetup) -> Ask<Done> { p.tenant.arrange("publishSyncSetup", ",\"setup\":${json(setup)}") }
+pub fn Provisioning.withdraw_sync_setup(p: Provisioning, id: str) -> Ask<Done> { p.tenant.arrange("withdrawSyncSetup", ",\"id\":${q(id)}") }
+/// The settings of a service, see `Service`. `.None` if administrators have not set any.
+pub fn Provisioning.service<T: std.Json>(p: Provisioning, service: Service) -> Ask<Option<T>> { p.tenant.manage("service", ",\"service\":${json(service)}") }
+/// `.None` takes them away.
+pub fn Provisioning.set_service<T: std.Json>(p: Provisioning, service: Service, settings: Option<T>) -> Ask<Done> {
+    p.tenant.arrange("setService", ",\"service\":${json(service)},\"settings\":${json(settings)}")
+}

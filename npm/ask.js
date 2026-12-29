@@ -2,8 +2,15 @@
 // the same ones in programs on a computer. Without React Native in it, so Node can test it.
 
 const message = (e) => String(e?.message ?? e)
-const request = ({ id, name, device, code, isProven, isOwnName, problems }) => ({ id, name, device, code, proven: isProven, own_name: isOwnName, problems })
 const row = ({ id, ...rest }) => ({ docId: id, ...rest })
+
+const PIECE = 0x8000
+function toBase64(data) {
+  let text = ''
+  for (let i = 0; i < data.length; i += PIECE) text += String.fromCharCode(...data.subarray(i, i + PIECE))
+  return btoa(text)
+}
+const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
 
 const steps = {
   set: (e, s) => e.set(s.field, s.value),
@@ -24,7 +31,7 @@ function make(edits, step) {
  * for `null`. `tenants` holds the ones that are open; it should outlive a reload of the code.
  */
 export function module({ sdk, place, keychain, tenants = new Map() }) {
-  const { Tenant } = sdk
+  const { Tenant, Guests } = sdk
   const listeners = new Set()
   const opening = new Set()
 
@@ -43,7 +50,8 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
       code: code ?? '',
       request: (code && (await Tenant.waitingRequest(place(name)))) ?? '',
       label: open ? await open.label() : '',
-      admin: open?.isAdmin ?? false,
+      id: open?.id ?? '',
+      isAdmin: open?.isAdmin ?? false,
       server: (await open?.server()) ?? '',
     }
   }
@@ -67,6 +75,21 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
     open?.close()
   }
 
+  /** What `Tenant` hands every request to. Its functions read and give the JSON that `mdb-c` does, too. */
+  const core = (name) => tenant(name).core
+  const manage = async (name, request) => JSON.parse(await core(name).manage(JSON.stringify(request)))
+  const draft = (dir) => ({ id, label, created }) => ({ tenant: { dir }, id, label, createdAt: created.getTime() })
+  const maybe = (value) => value ?? undefined
+  const guest = {
+    read: ({ link }) => Guests.read(link),
+    async open({ link, pin }) {
+      const { fields, files } = await Guests.open(link, { pin })
+      return { fields, files: files.map((f) => ({ ...f, data: toBase64(f.data) })) }
+    },
+    send: ({ link, pin, kind, fields, files }) =>
+      Guests.send(link, { pin, type: kind, fields, files: files.map((f) => ({ ...f, mimeType: maybe(f.mimeType), data: fromBase64(f.data) })) }),
+  }
+
   const answers = {
     // ---- the tenant
     state: ({ tenant }) => state(tenant),
@@ -80,7 +103,7 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
       await Tenant.requestToJoin(place(tenant), { name, device, password: await secret(password) })
       return state(tenant)
     },
-    enter: (a) => keep(a.tenant, async (at) => Tenant.enter(at, { password: await secret(a.password), server: a.server })),
+    enter: (a) => keep(a.tenant, async (at) => Tenant.enter(at, { password: await secret(a.password), server: a.server || undefined })),
     close: async (a) => close(a.tenant),
     async publish(a) {
       await tenant(a.tenant).publish(a.url, a.identity ? { file: a.identity, password: a.identity_password } : undefined)
@@ -88,34 +111,22 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
       for (const l of listeners) if (l.tenant === a.tenant && !l.db) l.begin()
       return state(a.tenant)
     },
-    invite: (a) => tenant(a.tenant).invite({ person: a.person }),
-    join_requests: async (a) => (await tenant(a.tenant).joinRequests()).map(request),
-    read_request: async (a) => request(await tenant(a.tenant).readRequest(a.request)),
-    decide: (a) => tenant(a.tenant).decideRequest({ id: a.id }, a.accept),
+    invite: (a) => tenant(a.tenant).invite({ days: a.days, person: maybe(a.person) }),
+    join_requests: (a) => tenant(a.tenant).joinRequests(),
+    read_request: (a) => tenant(a.tenant).readRequest(a.request),
+    decide_request: (a) => tenant(a.tenant).decideRequest({ id: a.id }, a.accept),
     can_add_devices: (a) => tenant(a.tenant).canAddDevices(),
     add_own_device: (a) => tenant(a.tenant).addOwnDevice(a.request),
     own_devices: async (a) => (await tenant(a.tenant).ownDevices()).map(({ id, label, code }) => ({ id, label, code })),
     remove_own_device: (a) => tenant(a.tenant).removeOwnDevice({ id: a.id }),
-    async admin_key(a) {
-      const { access, openUntil, devices } = await tenant(a.tenant).adminKey.state()
-      return { access, until: openUntil?.getTime() ?? 0, devices }
+    // All that administrators do, keys, guests and recovery.
+    manage: (a) => manage(a.tenant, a.request),
+    request_to_be_admin: async (a) => manage(a.tenant, { do: 'requestToBeAdmin', label: a.device, password: await secret(a.password) }),
+    guest: ({ request }) => {
+      if (!Object.hasOwn(guest, request.do)) throw new Error(`a guest cannot \`${request.do}\``)
+      return guest[request.do](request)
     },
-    share_admin_key: (a) => tenant(a.tenant).adminKey.share(),
-    ask_for_admin_key: (a) => tenant(a.tenant).adminKey.ask(a.reason),
-    open_admin_key: (a) => tenant(a.tenant).adminKey.open(a.code),
-    lock_admin_key: (a) => tenant(a.tenant).adminKey.lock(),
-    admin_key_requests: async (a) => (await tenant(a.tenant).adminKey.requests()).map(({ id, device, reason }) => ({ id, device, reason })),
-    answer_admin_key: (a) => tenant(a.tenant).adminKey.answer({ id: a.id }, a.allow),
-    set_recovery_contacts: (a) => tenant(a.tenant).recovery.setContacts(a.names),
-    remove_recovery_contacts: (a) => tenant(a.tenant).recovery.removeContacts(),
-    people_to_help: (a) => tenant(a.tenant).recovery.peopleToHelp(),
-    help_to_recover: (a) => tenant(a.tenant).recovery.help(a.name),
-    create_recovery_sheet: (a) => tenant(a.tenant).recovery.createSheet({ password: a.sheet_password }),
-    remove_recovery_sheets: (a) => tenant(a.tenant).recovery.removeSheets(),
-    async recovery_protection(a) {
-      const { devices, hasContacts, hasSheet, isProtected } = await tenant(a.tenant).recovery.protection()
-      return { devices, contacts: hasContacts, sheet: hasSheet, protected: isProtected }
-    },
+    change_password: (a) => tenant(a.tenant).changePassword({ from: a.from, to: a.to }),
     recover: (a) => keep(a.tenant, async (at) => Tenant.recover(at, { password: await secret(a.password), device: a.device, help: a.help, server: a.server })),
     databases: async (a) => (await tenant(a.tenant).databases()).map(({ name, unsent }) => ({ name, unsent: Number(unsent) })),
     delete_database: (a) => tenant(a.tenant).deleteDatabase(a.name, { unsentToo: a.unsent_too }),
@@ -125,7 +136,9 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
     },
     async sync(a) {
       try {
-        const { received, sent } = await tenant(a.tenant).sync(a.dbs)
+        const with_ = a.with && (await tenant(a.tenant).devices()).find((d) => d.id === a.with)
+        if (a.with && !with_) throw new Error('this device cannot be reached')
+        const { received, sent } = await (with_ ? tenant(a.tenant).syncWith(with_, a.dbs) : tenant(a.tenant).sync(a.dbs))
         return { received, sent }
       } catch (e) {
         // An administrator had it deleted from this device, and nothing works with it any more.
@@ -133,6 +146,20 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
         throw e
       }
     },
+
+    cancel_sync: (a) => tenant(a.tenant).cancelSync(),
+    start_direct: (a) => tenant(a.tenant).startDirect({ label: a.label, reach: a.reach }),
+    stop_direct: (a) => tenant(a.tenant).stopDirect(),
+    is_direct: (a) => tenant(a.tenant).isDirect,
+    devices: async (a) => (await tenant(a.tenant).devices()).map(({ id, name, label, isMine, isNearby }) => ({ id, name, label, isMine, isNearby })),
+
+    // ---- drafts
+    create_draft: async (a) => draft(a.tenant)(await tenant(a.tenant).createDraft(maybe(a.label))),
+    drafts: async (a) => (await tenant(a.tenant).drafts()).map(draft(a.tenant)),
+    draft_changes: async (a) => JSON.parse(await core(a.tenant).draftChanges(a.draft, maybe(a.name))),
+    draft_difference: async (a) => JSON.parse(await core(a.tenant).draftDiff(a.draft, a.name, a.id)),
+    commit_draft: async (a) => JSON.parse(await core(a.tenant).commitDraft(a.draft, maybe(a.name), maybe(a.ids))).finished,
+    discard_draft: (a) => core(a.tenant).discardDraft(a.draft, maybe(a.name), maybe(a.ids)),
 
     // ---- documents
     create_doc: (a, db) => db.create(a.fields),
@@ -148,12 +175,20 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
     },
     restore_doc: (a, db) => db.restore(a.id, { id: a.change }),
 
+    // Readers, copies and conflicts.
+    async documents({ request, other, ...a }) {
+      const what = other ? { ...request, tenant: tenant(other).id } : request
+      return JSON.parse(await core(a.tenant).documents(a.db, JSON.stringify(what)))
+    },
+    changed_documents: async (a) => JSON.parse(await core(a.tenant).changesSince(a.db, maybe(a.since), a.limit)),
+
     // ---- finding them
     // The SDK takes the words of a text search, not the object around them.
     query: async ({ query: { text, ...query } }, db) => ({ rows: (await db.query({ ...query, ...(text ? { text: text.query } : {}) })).map(row) }),
     view: (a, db) => db.view(a.design, a.page),
-    enable_fields: (a, db) => db.enableQueriesIn({ fields: a.config.include }),
-    enable_search: (a, db) => db.enableSearchIn({ fields: a.config.include }),
+    aggregate: (a, db) => db.aggregate(a.query),
+    enable_queries: (a, db) => db.enableQueries(a.fields),
+    enable_search: (a, db) => db.enableSearch(a.fields, { vectors: a.vectors }),
     search: async (a, db) => (await db.search(a.words, a.limit)).map(row),
 
     // ---- files
@@ -162,17 +197,17 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
     save_file: (a, db) => db.saveFile(a.id, a.file, a.path),
     remove_file: (a, db) => db.removeFile(a.id, a.file),
   }
-  /** What answers without anything, so that a question with an answer never gets this instead. */
-  const silent = new Set(['close', 'decide', 'add_own_device', 'remove_own_device', 'ask_for_admin_key', 'open_admin_key', 'lock_admin_key', 'answer_admin_key', 'set_recovery_contacts', 'remove_recovery_contacts', 'remove_recovery_sheets', 'delete_database', 'delete_from_device', 'update_doc', 'edit_doc', 'delete_doc', 'undelete_doc', 'restore_doc', 'enable_fields', 'enable_search', 'save_file', 'remove_file'])
 
   async function ask(question) {
     try {
       const answer = Object.hasOwn(answers, question.m) ? answers[question.m] : undefined
       if (!answer) throw new Error(`there is no \`${question.m}\` in an app`)
       const ok = await answer(question, question.db === undefined ? undefined : tenant(question.tenant).database(question.db))
-      return JSON.stringify({ ok: silent.has(question.m) ? {} : (ok ?? null) })
+      return JSON.stringify({ ok: question.done ? {} : (ok ?? null) })
     } catch (e) {
-      return JSON.stringify({ error: message(e) || 'unknown' })
+      // A guest whose PIN is wrong, or whose link does not work any more.
+      const refused = e?.name === 'GuestRefused' ? { isLocked: e.isLocked, attemptsLeft: e.attemptsLeft } : undefined
+      return JSON.stringify({ error: message(e) || 'unknown', refused })
     }
   }
 

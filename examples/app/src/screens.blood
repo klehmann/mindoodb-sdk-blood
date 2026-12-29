@@ -39,7 +39,7 @@ pub fn waiting(s: State, mut v: native.View<Msg>, k: Look) {
 
 pub fn list_screens(s: State, mut v: native.View<Msg>, k: Look) {
     v.stack("nav") { v =>
-        v.screen("list", native.Screen { title: s.tenant.label.clone(), right: if s.tenant.admin { "Share" } else { "" }, tint: k.blood, background: k.paper }) { v =>
+        v.screen("list", native.Screen { title: s.tenant.label.clone(), right: if s.tenant.is_admin { "Share" } else { "" }, tint: k.blood, background: k.paper }) { v =>
             v.on_right(.Share)
             v.col("page", native.Style { flex: 1.0 }) { v =>
                 v.col("top", native.Style { padding_x: 16.0, padding_top: 8.0, padding_bottom: 10.0, gap: 10.0 }) { v =>

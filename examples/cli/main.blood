@@ -35,7 +35,7 @@ priv fn run(args: Vec<str>) needs { mindoodb_direct.Library, std.sys.Stdio, std.
         return
     }
     if what == "join" && args.len() == 4 {
-        let s = mindoodb_direct.run(t.join(mindoodb.Joining { link: shopping.code(args[2]), name: shopping.person(args[3]), device: "Terminal of ${args[3]}" }, password))?
+        let s = mindoodb_direct.run(t.ask_to_join(mindoodb.Joining { link: shopping.code(args[2]), name: shopping.person(args[3]), device: "Terminal of ${args[3]}" }, password))?
         say("code ${s.code}")
         return
     }
@@ -46,7 +46,7 @@ priv fn run(args: Vec<str>) needs { mindoodb_direct.Library, std.sys.Stdio, std.
     }
     let status = mindoodb_direct.run(t.status())?
     let status = match status.at() {
-        .Waiting => mindoodb_direct.run(if what == "enter" && args.len() == 3 { t.enter_at(args[2], password) } else { t.enter(password) })?
+        .Waiting => mindoodb_direct.run(if what == "enter" && args.len() == 3 { t.enter(password, args[2]) } else { t.enter(password) })?
         .Closed => mindoodb_direct.run(t.open(password))?
         _ => status
     }
@@ -64,7 +64,7 @@ priv fn run(args: Vec<str>) needs { mindoodb_direct.Library, std.sys.Stdio, std.
     if what == "let-in" && args.len() == 3 {
         let request = mindoodb_direct.run(t.read_request(args[2]))?
         // Whoever shows the text has the device. From somewhere else, compare the code first.
-        if request.own_name { let _ = mindoodb_direct.run(t.add_own_device(args[2]))? } else { let _ = mindoodb_direct.run(t.decide(args[2], true))? }
+        if request.is_own_name { let _ = mindoodb_direct.run(t.add_own_device(args[2]))? } else { let _ = mindoodb_direct.run(t.decide_request(request, true))? }
         say("let in ${request.device}, code ${request.code}")
         return
     }
@@ -124,11 +124,11 @@ priv fn follow(t: mindoodb.Tenant, status: mindoodb.Status, seconds: u64) needs 
             }
             .None => {
                 if syncing.offline { syncing.want() }
-                if status.admin {
+                if status.is_admin {
                     let waiting = try { mindoodb_direct.run(t.join_requests())? } catch { mindoodb.Failed { .. } => [] }
                     for r in waiting {
                         say("lets in ${shopping.short(r.name)}, code ${r.code}")
-                        let _ = mindoodb_direct.run(t.decide(r.id, true))?
+                        let _ = mindoodb_direct.run(t.decide_request(r, true))?
                     }
                 }
             }

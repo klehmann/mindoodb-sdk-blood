@@ -5,7 +5,18 @@ pub struct Database { priv tenant: Tenant, pub name: str }
 
 /// A document in a result.
 @derive(Eq, Show, std.Json)
-pub struct Doc<T> { @std.Json(rename: "docId") pub id: str, pub fields: T }
+pub struct Doc<T> {
+    @std.Json(rename: "docId") pub id: str
+    pub fields: T
+    /// For `Query.near`: 1 has the same direction, 0 has nothing to do with it.
+    pub nearness: Option<f64> = .None
+    /// In meters, for `Geo.around` and `Geo.closest_to`.
+    pub distance: Option<f64> = .None
+    /// JSON: what `include` of `Query.more` brought.
+    @std.Json(raw) pub includes: str = "null"
+    /// JSON: the numbers of `related` of `Query.more`.
+    @std.Json(raw) pub related: str = "null"
+}
 @derive(Eq, Show, std.Json)
 pub struct Found<T> { pub rows: Vec<Doc<T>> = [] }
 
@@ -22,7 +33,7 @@ pub struct Change {
     pub id: str
     pub kind: str
     /// Milliseconds since 1970.
-    pub at: i64
+    @std.Json(rename: "at") pub date: i64
     /// Empty if the device is not known here.
     pub by: str
     pub deleted: bool = false
@@ -36,63 +47,168 @@ pub struct History {
 }
 
 @derive(Eq, Show, std.Json)
-pub struct File {
+pub struct Attachment {
     @std.Json(rename: "attachmentId") pub id: str
-    @std.Json(rename: "fileName") pub name: str
+    @std.Json(rename: "fileName") pub file_name: str
     @std.Json(rename: "mimeType") pub mime_type: str
     pub size: u64
 }
 
 fn Database.ask<T>(db: Database, method: str, more: str) -> Ask<T> { db.tenant.ask(method, ",\"db\":${q(db.name)}$more") }
 fn Database.ask_of<T>(db: Database, method: str, id: str, more: str) -> Ask<T> { db.ask(method, ",\"id\":${q(id)}$more") }
+fn Database.order(db: Database, method: str, more: str) -> Ask<Done> { db.ask(method, "$more,\"done\":true") }
+fn Database.order_of(db: Database, method: str, id: str, more: str) -> Ask<Done> { db.ask_of(method, id, "$more,\"done\":true") }
+/// What the core of MindooDB reads itself.
+fn Database.request(what: str, id: str, more: str) -> str { ",\"request\":{\"do\":\"$what\",\"id\":${q(id)}$more}" }
 
 /// Gives the id of the new document.
 pub fn Database.create<T: std.Json>(db: Database, fields: T) -> Ask<str> { db.ask("create_doc", ",\"fields\":${std.json.encode(fields)}") }
 /// The whole document. `.None` if there is no such one.
-pub fn Database.find<T: std.Json>(db: Database, id: str) -> Ask<Option<T>> { db.ask_of("doc", id, "") }
+pub fn Database.document<T: std.Json>(db: Database, id: str) -> Ask<Option<T>> { db.ask_of("doc", id, "") }
 /// Several changes inside of a document as one, all or nothing. What others change elsewhere in it stays.
 pub fn Database.edit(db: Database, id: str, edits: Edits) -> Ask<Done> {
-    db.ask_of("edit_doc", id, ",\"steps\":${edits.steps()},\"since\":${q(edits.version)}")
+    db.order_of("edit_doc", id, ",\"steps\":${edits.steps()},\"since\":${q(edits.version)}")
 }
 /// Replaces whole fields: if somebody else changed something inside of them, one of both is lost. `edit` keeps both.
-pub fn Database.replace<T: std.Json>(db: Database, id: str, fields: T) -> Ask<Done> { db.ask_of("update_doc", id, ",\"fields\":${std.json.encode(fields)}") }
+pub fn Database.update<T: std.Json>(db: Database, id: str, fields: T) -> Ask<Done> { db.order_of("update_doc", id, ",\"fields\":${std.json.encode(fields)}") }
 /// `.None` if there is no such document.
 pub fn Database.text(db: Database, id: str, at: Path) -> Ask<Option<EditableText>> { db.ask_of("text", id, ",\"field\":${at.json}") }
-pub fn Database.delete(db: Database, id: str) -> Ask<Done> { db.ask_of("delete_doc", id, "") }
-pub fn Database.undelete(db: Database, id: str) -> Ask<Done> { db.ask_of("undelete_doc", id, "") }
+pub fn Database.delete(db: Database, id: str) -> Ask<Done> { db.order_of("delete_doc", id, "") }
+pub fn Database.undelete(db: Database, id: str) -> Ask<Done> { db.order_of("undelete_doc", id, "") }
 
 // ---- finding them
 
 /// Answers from summaries, which leave objects inside of the documents out: `T` has only fields of the first level, or those of
-/// `enable_fields`. `find` has all.
-pub fn Database.query<T: std.Json>(db: Database, query: Query) -> Ask<Found<T>> { db.ask("query", ",\"query\":${query.json()}") }
+/// `enable_queries`. `document` has all.
+pub fn Database.query<T: std.Json>(db: Database, query: Query = Query {}) -> Ask<Found<T>> { db.ask("query", ",\"query\":${query.json()}") }
 /// Documents below categories. The rows stay on this device, so the next time only reads what changed.
-pub fn Database.view<T: std.Json>(db: Database, design: Design, page: Page) -> Ask<Rows<T>> { db.ask("view", ",\"design\":${design.json()},\"page\":${std.json.encode(page)}") }
+pub fn Database.view<T: std.Json>(db: Database, design: Design, page: Page = Page {}) -> Ask<Rows<T>> { db.ask("view", ",\"design\":${design.json()},\"page\":${std.json.encode(page)}") }
 /// Fields inside of others that queries can use, such as `address.city`. To be said at each start.
-pub fn Database.enable_fields(db: Database, paths: Vec<str>) -> Ask<Done> { db.ask("enable_fields", ",\"config\":{\"include\":${std.json.encode(paths)}}") }
+pub fn Database.enable_queries(db: Database, paths: Vec<str>) -> Ask<Done> { db.order("enable_queries", ",\"fields\":${std.json.encode(paths)}") }
 /// Which fields can be searched, none stands for all. To be said at each start.
-pub fn Database.enable_search(db: Database, fields: Vec<str>) -> Ask<Done> { db.ask("enable_search", ",\"config\":{\"include\":${std.json.encode(fields)}}") }
+/// `vectors` are the fields for `Query.near`: with only those, no words are searched.
+pub fn Database.enable_search(db: Database, fields: Vec<str> = [], vectors: Vec<str> = []) -> Ask<Done> {
+    db.order("enable_search", ",\"fields\":${json(fields)},\"vectors\":${json(vectors)}")
+}
 /// `Query.text` searches, too, and gives the documents.
-pub fn Database.search(db: Database, words: str, limit: u64) -> Ask<Vec<Hit>> { db.ask("search", ",\"words\":${q(words)},\"limit\":$limit") }
+pub fn Database.search(db: Database, words: str, limit: u64 = 50) -> Ask<Vec<Hit>> { db.ask("search", ",\"words\":${q(words)},\"limit\":$limit") }
+
+/// Totals by groups. `K` is what is in `Group.key`, such as `Vec<str>`: a value for each field of `Totals.group_by`.
+pub fn Database.aggregate<K: std.Json>(db: Database, totals: Totals) -> Ask<Groups<K>> { db.ask("aggregate", ",\"query\":${totals.json()}") }
+
+/// A document that changed.
+@derive(Eq, Show, std.Json)
+pub struct ChangedDocument<T> {
+    @std.Json(rename: "docId") pub id: str
+    pub deleted: bool = false
+    /// Milliseconds since 1970.
+    @std.Json(rename: "at") pub date: i64
+    /// `.None` if it was deleted, or if its key is not here.
+    pub fields: Option<T> = .None
+}
+@derive(Eq, Show, std.Json)
+pub struct ChangedDocuments<T> {
+    pub docs: Vec<ChangedDocument<T>> = []
+    /// For `since` in the next call.
+    pub next: str
+    /// There are more right now.
+    pub more: bool = false
+}
+/// The documents that changed since the last time, each once and as it is now, to keep something else up to date. Keep `next` for the
+/// next time; it is only good for the database on this device. Without `since` all documents come.
+pub fn Database.changed_documents<T: std.Json>(db: Database, since: Option<str> = .None, limit: u64 = 200) -> Ask<ChangedDocuments<T>> {
+    db.ask("changed_documents", ",\"since\":${json(since)},\"limit\":$limit")
+}
+
+// ---- only for some people
+
+/// Somebody who can read a document that not everybody can read.
+@derive(Eq, Show, std.Json)
+pub struct Reader {
+    /// The name of a person, such as `cn=Anna Smith/o=Acme`, or the key of a device.
+    pub id: str
+    pub label: Option<str> = .None
+    @std.Json(rename: "isDevice") pub is_device: bool = false
+}
+/// A document that only these people and the one at this device can read. The administrator cannot either.
+pub fn Database.create_for<T: std.Json>(db: Database, readers: Vec<str>, fields: T) -> Ask<str> {
+    db.ask("documents", ",\"request\":{\"do\":\"create\",\"readers\":${json(readers)},\"fields\":${json(fields)}}")
+}
+/// A document that all who have this key can read, see `Tenant.keys`.
+pub fn Database.create_with_key<T: std.Json>(db: Database, key: str, fields: T) -> Ask<str> {
+    db.ask("documents", ",\"request\":{\"do\":\"create\",\"key\":${q(key)},\"fields\":${json(fields)}}")
+}
+/// `.None` if everybody with the key of the database can read it.
+pub fn Database.readers(db: Database, id: str) -> Ask<Option<Vec<Reader>>> { db.ask("documents", Database.request("readers", id, "")) }
+/// Only for documents that were created with readers. They can read all of it, also what was before.
+pub fn Database.add_readers(db: Database, id: str, names: Vec<str>) -> Ask<Done> { db.order("documents", Database.request("addReaders", id, ",\"readers\":${json(names)}")) }
+/// They get nothing new of it. What they have they keep.
+pub fn Database.remove_readers(db: Database, id: str, names: Vec<str>) -> Ask<Done> { db.order("documents", Database.request("removeReaders", id, ",\"readers\":${json(names)}")) }
+/// Whether the person at this device may do it, without doing it. Without an `id` it is about any document.
+pub fn Database.can(db: Database, what: AccessOperation, id: Option<str> = .None) -> Ask<bool> {
+    db.tenant.manage("can", ",\"operation\":${json(what)},\"database\":${q(db.name)},\"id\":${json(id)}")
+}
+/// The same for a new document with these fields, or for a change of these fields.
+pub fn Database.can_write<T: std.Json>(db: Database, what: AccessOperation, id: Option<str>, fields: T) -> Ask<bool> {
+    db.tenant.manage("can", ",\"operation\":${json(what)},\"database\":${q(db.name)},\"id\":${json(id)},\"fields\":${json(fields)}")
+}
+
+// ---- copies
+
+/// How `Database.copy_document` does it.
+@derive(Eq)
+pub struct Copying {
+    /// If it is there already, both are merged.
+    pub keep_id: bool = false
+    /// With all changes, and not only as it is now.
+    pub history: bool = false
+    /// As in `create_for`.
+    pub readers: Option<Vec<str>> = .None
+}
+/// Copies a document into this or another database, also one of another tenant that is open. Gives the id of the copy.
+pub fn Database.copy_document(db: Database, id: str, to: Database, how: Copying = Copying {}) -> Ask<str> {
+    let more = ",\"to\":${q(to.name)},\"sameId\":${how.keep_id},\"history\":${how.history},\"readers\":${json(how.readers)}"
+    db.ask("documents", ",\"other\":${q(to.tenant.dir)}${Database.request("copy", id, more)}")
+}
+
+// ---- earlier, and at the same time
+
+/// The database as it was at this time in milliseconds since 1970, only for reading. Times are what the devices said when they wrote.
+/// If it is `confirmed`, only what a server had received by then counts.
+pub fn Database.as_of(db: Database, date: i64, confirmed: bool = false) -> Database {
+    let kind: str = if confirmed { "past.trusted" } else { "past" }
+    Database { tenant: db.tenant.clone(), name: "$kind:$date/${db.name}" }
+}
+/// Two people set the same field without knowing of each other.
+@derive(Eq, Show, std.Json)
+pub struct Conflict {
+    /// Such as `rows[0].name`.
+    pub field: str
+    @std.Json(rename: "at") pub date: i64
+    /// A list as JSON. The one that the document shows comes first.
+    @std.Json(raw) pub values: str
+}
+/// Fields that nobody has decided about yet. Setting such a field decides. Texts and counters merge and have none.
+pub fn Database.conflicts(db: Database, id: str) -> Ask<Vec<Conflict>> { db.ask("documents", Database.request("conflicts", id, "")) }
 
 // ---- history
 
 /// `limit` changes from the one numbered `from` on.
-pub fn Database.history(db: Database, id: str, from: u64, limit: u64) -> Ask<History> { db.ask_of("history", id, ",\"from\":$from,\"limit\":$limit") }
+pub fn Database.history(db: Database, id: str, from: u64 = 0, limit: u64 = 50) -> Ask<History> { db.ask_of("history", id, ",\"from\":$from,\"limit\":$limit") }
 /// The document as it was after a change.
-pub fn Database.find_after<T: std.Json>(db: Database, id: str, change: Change) -> Ask<Option<T>> { db.ask_of("doc", id, ",\"after\":${q(change.id)}") }
+pub fn Database.document_after<T: std.Json>(db: Database, id: str, change: Change) -> Ask<Option<T>> { db.ask_of("doc", id, ",\"after\":${q(change.id)}") }
 /// The document reads as it did after a change. What came in between stays in its history.
-pub fn Database.restore(db: Database, id: str, change: Change) -> Ask<Done> { db.ask_of("restore_doc", id, ",\"change\":${q(change.id)}") }
+pub fn Database.restore(db: Database, id: str, change: Change) -> Ask<Done> { db.order_of("restore_doc", id, ",\"change\":${q(change.id)}") }
 
 // ---- files. They go from and to paths, so they can be of any size. An app may also give `file://` addresses
 
-pub fn Database.files(db: Database, id: str) -> Ask<Vec<File>> { db.ask_of("files", id, "") }
+pub fn Database.files(db: Database, id: str) -> Ask<Vec<Attachment>> { db.ask_of("files", id, "") }
 /// Gives the id of the file.
 pub fn Database.add_file(db: Database, id: str, path: str, name: str, mime_type: str) -> Ask<str> {
     db.ask_of("add_file", id, ",\"path\":${q(path)},\"file_name\":${q(name)},\"mime_type\":${q(mime_type)}")
 }
-pub fn Database.save_file(db: Database, id: str, file: str, path: str) -> Ask<Done> { db.ask_of("save_file", id, ",\"file\":${q(file)},\"path\":${q(path)}") }
-pub fn Database.remove_file(db: Database, id: str, file: str) -> Ask<Done> { db.ask_of("remove_file", id, ",\"file\":${q(file)}") }
+pub fn Database.save_file(db: Database, id: str, file: str, path: str) -> Ask<Done> { db.order_of("save_file", id, ",\"file\":${q(file)},\"path\":${q(path)}") }
+pub fn Database.remove_file(db: Database, id: str, file: str) -> Ask<Done> { db.order_of("remove_file", id, ",\"file\":${q(file)}") }
 
 // ---- events: something changed, whatever it is
 

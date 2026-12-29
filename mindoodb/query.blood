@@ -1,6 +1,6 @@
 namespace mindoodb
 
-/// Part of a filter: `mindoodb.all([mindoodb.greater("likes", 10u64), mindoodb.equal("state", "open")])`.
+/// Part of a filter: `mindoodb.and([mindoodb.gt("likes", 10u64), mindoodb.eq("state", "open")])`.
 @derive(Eq)
 pub struct Filter { priv json: str }
 
@@ -13,24 +13,60 @@ priv fn several(op: str, filters: Vec<Filter>) -> Filter {
     for f in filters { parts.push(f.json.clone()) }
     Filter { json: operation(op, std.text.join(parts, ",")) }
 }
-/// `field` is a name, or a path of `Database.enable_fields`.
-pub fn equal<T: std.Json>(field: str, value: T) -> Filter { compare("eq", field, value) }
-pub fn not_equal<T: std.Json>(field: str, value: T) -> Filter { compare("neq", field, value) }
-pub fn less<T: std.Json>(field: str, value: T) -> Filter { compare("lt", field, value) }
-pub fn at_most<T: std.Json>(field: str, value: T) -> Filter { compare("lte", field, value) }
-pub fn greater<T: std.Json>(field: str, value: T) -> Filter { compare("gt", field, value) }
-pub fn at_least<T: std.Json>(field: str, value: T) -> Filter { compare("gte", field, value) }
+/// `field` is a name, or a path of `Database.enable_queries`.
+pub fn eq<T: std.Json>(field: str, value: T) -> Filter { compare("eq", field, value) }
+pub fn neq<T: std.Json>(field: str, value: T) -> Filter { compare("neq", field, value) }
+pub fn lt<T: std.Json>(field: str, value: T) -> Filter { compare("lt", field, value) }
+pub fn lte<T: std.Json>(field: str, value: T) -> Filter { compare("lte", field, value) }
+pub fn gt<T: std.Json>(field: str, value: T) -> Filter { compare("gt", field, value) }
+pub fn gte<T: std.Json>(field: str, value: T) -> Filter { compare("gte", field, value) }
 /// Upper and lower case are the same.
 pub fn contains(field: str, part: str) -> Filter { compare("contains", field, part) }
 pub fn starts_with(field: str, start: str) -> Filter { compare("startsWith", field, start) }
-pub fn all(filters: Vec<Filter>) -> Filter { several("and", filters) }
-pub fn any(filters: Vec<Filter>) -> Filter { several("or", filters) }
+pub fn ends_with(field: str, end: str) -> Filter { compare("endsWith", field, end) }
+pub fn exists(field: str) -> Filter { Filter { json: operation("exists", "{\"kind\":\"field\",\"path\":${q(field)}}") } }
+pub fn is_one_of<T: std.Json>(field: str, values: Vec<T>) -> Filter {
+    let one: Vec<Filter> = []
+    for v in values { one.push(eq(field, v)) }
+    // Nothing is one of none.
+    if one.is_empty() { and([exists(field), exists(field).not()]) } else { or(one) }
+}
+pub fn and(filters: Vec<Filter>) -> Filter { several("and", filters) }
+pub fn or(filters: Vec<Filter>) -> Filter { several("or", filters) }
 pub fn Filter.not(f: Filter) -> Filter { Filter { json: operation("not", f.json) } }
 /// As JSON, for what is not here.
 pub fn filter(json: str) -> Filter { Filter { json: json.clone() } }
 
+/// An order of the results.
 @derive(Eq)
-pub struct Sort { pub field: str, pub descending: bool = false }
+pub struct Sort { priv json: str }
+pub fn Sort.ascending(field: str) -> Sort { Sort { json: "{\"field\":${q(field)},\"direction\":\"ascending\"}" } }
+pub fn Sort.descending(field: str) -> Sort { Sort { json: "{\"field\":${q(field)},\"direction\":\"descending\"}" } }
+/// The best first, for a query with `text`.
+pub fn Sort.relevance() -> Sort { Sort { json: "{\"special\":\"textScore\",\"direction\":\"descending\"}" } }
+/// The nearest first, for a query with `near`. It has this order anyway if no other one is given.
+pub fn Sort.nearness() -> Sort { Sort { json: "{\"special\":\"nearness\",\"direction\":\"descending\"}" } }
+/// The closest first, for `Geo.around` and `Geo.closest_to`. They have this order anyway if no other one is given.
+pub fn Sort.distance() -> Sort { Sort { json: "{\"special\":\"distance\",\"direction\":\"ascending\"}" } }
+
+/// The documents with the most similar vectors, of those that everything else in a query allows. What makes the vectors is up to the
+/// program, such as a model on this device or on a server. The field has a `vector` with as many numbers.
+@derive(Eq, std.Json)
+pub struct Near { pub field: str, pub vector: Vec<f64>, pub limit: u64 = 100 }
+
+/// Documents by their place. They have it as two numbers in degrees, in the fields `lat` and `lng` if no others are named.
+@derive(Eq)
+pub struct Geo { priv json: str, priv names: str = "" }
+/// Within so many meters, the closest first.
+pub fn Geo.around(lat: f64, lng: f64, radius: f64) -> Geo { Geo { json: "\"around\":{\"lat\":${json(lat)},\"lng\":${json(lng)},\"radius\":${json(radius)}}" } }
+/// All documents with a place, the closest first.
+pub fn Geo.closest_to(lat: f64, lng: f64) -> Geo { Geo { json: "\"around\":{\"lat\":${json(lat)},\"lng\":${json(lng)}}" } }
+/// A part of the map. It may go across the 180th meridian.
+pub fn Geo.within(south: f64, west: f64, north: f64, east: f64) -> Geo {
+    Geo { json: "\"within\":{\"south\":${json(south)},\"west\":${json(west)},\"north\":${json(north)},\"east\":${json(east)}}" }
+}
+/// For fields inside of others see `Database.enable_queries`.
+pub fn Geo.fields(g: Geo, lat: str, lng: str) -> Geo { Geo { json: g.json.clone(), names: ",\"fields\":{\"lat\":${q(lat)},\"lng\":${q(lng)}}" } }
 
 /// All documents, unless it says otherwise. A page is `limit` and `offset`.
 @derive(Eq)
@@ -39,27 +75,82 @@ pub struct Query {
     pub sort_by: Vec<Sort> = []
     /// Only documents with these words, after `Database.enable_search`.
     pub text: str = ""
+    pub near: Option<Near> = .None
+    pub geo: Option<Geo> = .None
     pub limit: Option<u64> = .None
     pub offset: u64 = 0
+    /// What else queries of MindooDB can do, such as `include` and `related`: names, and JSON.
+    pub more: Vec<(str, str)> = []
 }
-priv fn direction(descending: bool) -> str { if descending { "descending" } else { "ascending" } }
 fn Query.json(query: Query) -> str {
     let sorts: Vec<str> = []
-    for s in query.sort_by { sorts.push("{\"field\":${q(s.field)},\"direction\":\"${direction(s.descending)}\"}") }
+    for s in query.sort_by { sorts.push(s.json.clone()) }
     let out: Vec<str> = ["\"sortBy\":[${std.text.join(sorts, ",")}]"]
     if query.filter is .Some(f) { out.push("\"filter\":${f.json}") }
     if !query.text.is_empty() { out.push("\"text\":{\"query\":${q(query.text)}}") }
+    if query.near is .Some(n) { out.push("\"near\":${json(n)}") }
+    if query.geo is .Some(g) { out.push("\"geo\":{${g.json}${g.names}}") }
     if query.limit is .Some(n) { out.push("\"limit\":$n") }
     if query.offset > 0 { out.push("\"offset\":${query.offset}") }
+    for (name, value) in query.more { out.push("${q(name)}:$value") }
     "{${std.text.join(out, ",")}}"
+}
+
+/// What `Totals` works out of a field.
+@derive(Eq)
+pub enum Total { Sum(str), Average(str), Least(str), Most(str) }
+priv fn Total.json(t: Total) -> str {
+    let (op, field) = match t { .Sum(f) => ("sum", f.clone()), .Average(f) => ("avg", f.clone()), .Least(f) => ("min", f.clone()), .Most(f) => ("max", f.clone()) }
+    "{\"op\":\"$op\",\"field\":${q(field)}}"
+}
+/// `mindoodb.Totals { group_by: ["region"], totals: [("revenue", .Sum("amount"))] }`
+@derive(Eq)
+pub struct Totals {
+    /// At least one.
+    pub group_by: Vec<str>
+    /// Each with a name for `Group.totals`.
+    pub totals: Vec<(str, Total)> = []
+    pub filter: Option<Filter> = .None
+}
+fn Totals.json(t: Totals) -> str {
+    let all: Vec<str> = []
+    for (name, total) in t.totals { all.push("${q(name)}:${total.json()}") }
+    let filter = if t.filter is .Some(f) { ",\"filter\":${f.json}" } else { "" }
+    "{\"groupBy\":${json(t.group_by)},\"totals\":{${std.text.join(all, ",")}}$filter}"
+}
+@derive(std.Json)
+pub struct Group<K> {
+    pub key: K
+    pub count: u64
+    pub totals: Map<str, f64> = Map.new()
+}
+@derive(std.Json)
+pub struct Groups<K> {
+    pub groups: Vec<Group<K>> = []
+    /// So many documents are in all of them.
+    pub total: u64 = 0
 }
 
 /// A column of a view shows the field with its name.
 @derive(Copy, Eq)
 pub enum Column { Shown, Sorted, SortedDown, Category, Sum }
 
+/// A database that a view takes documents from.
 @derive(Eq)
-pub struct Design { pub columns: Vec<(str, Column)>, pub filter: Option<Filter> = .None }
+pub struct Source {
+    pub database: str
+    /// A name of your choice, for `Row.origin`.
+    pub origin: str
+    /// `Status.id` of another tenant that is open. `.None`: this one.
+    pub tenant: Option<str> = .None
+}
+@derive(Eq)
+pub struct Design {
+    pub columns: Vec<(str, Column)>
+    pub filter: Option<Filter> = .None
+    /// More than one database, also of several tenants. Without any it is the one that is asked.
+    pub sources: Vec<Source> = []
+}
 fn Design.json(d: Design) -> str {
     let columns: Vec<str> = []
     for (name, kind) in d.columns {
@@ -73,7 +164,13 @@ fn Design.json(d: Design) -> str {
         columns.push("{\"name\":${q(name)}$more}")
     }
     let filter = if d.filter is .Some(f) { ",\"filter\":${f.json}" } else { "" }
-    "{\"columns\":[${std.text.join(columns, ",")}]$filter}"
+    let from: Vec<str> = []
+    for s in d.sources {
+        let tenant = if s.tenant is .Some(id) { ",\"tenant\":${q(id)}" } else { "" }
+        from.push("{\"db\":${q(s.database)},\"origin\":${q(s.origin)}$tenant}")
+    }
+    let sources = if from.is_empty() { "" } else { ",\"sources\":[${std.text.join(from, ",")}]" }
+    "{\"columns\":[${std.text.join(columns, ",")}]$filter$sources}"
 }
 
 @derive(Eq, Show, std.Json)
@@ -92,7 +189,8 @@ pub struct Page {
 /// A category or a document. `T` has the columns.
 @derive(Eq, Show, std.Json)
 pub struct Row<T> {
-    priv origin: str
+    /// Which `Source` it is from.
+    pub origin: str
     /// Of the document, or of the category.
     pub id: str
     @std.Json(rename: "isCategory") pub is_category: bool

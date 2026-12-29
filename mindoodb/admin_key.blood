@@ -1,0 +1,53 @@
+namespace mindoodb
+
+/// The key of the administrator, on more than one device, see `Tenant.admin_key`.
+@derive(Eq)
+pub struct AdminKey { priv tenant: Tenant }
+pub fn Tenant.admin_key(t: Tenant) -> AdminKey { AdminKey { tenant: t.clone() } }
+
+/// What a device can do with the administrator's key.
+@derive(Copy, Eq, Show, std.Json)
+pub enum AdminAccess {
+    /// This person is no administrator.
+    @std.Json(rename: "none") None
+    /// Everything: only this device has the key.
+    @std.Json(rename: "whole") Whole
+    /// Another device of the person, or the printed code, has to open the key.
+    @std.Json(rename: "locked") Locked
+    /// Another device was asked and has not answered yet.
+    @std.Json(rename: "asked") Asked
+    /// The person said no there.
+    @std.Json(rename: "refused") Refused
+    /// Everything, for a few minutes.
+    @std.Json(rename: "open") Open
+}
+@derive(Eq, Show, std.Json)
+pub struct AdminKeyState {
+    pub access: AdminAccess = .None
+    /// If it is open: until when, in milliseconds since 1970.
+    @std.Json(rename: "until") pub open_until: Option<i64> = .None
+    /// The labels of the devices with a part.
+    pub devices: Vec<str> = []
+}
+/// `code` is to print, best as a QR code: nobody can show it again.
+@derive(Eq, Show, std.Json)
+pub struct AdminKeySheet { pub code: str, pub devices: Vec<str> = [] }
+/// Another device of the person wants to act as administrator, for this reason.
+@derive(Eq, Show, std.Json)
+pub struct AdminKeyRequest { pub id: str, pub device: str = "", pub reason: str = "" }
+
+/// How far this device is with it.
+pub fn AdminKey.state(k: AdminKey) -> Ask<AdminKeyState> { k.tenant.manage("adminKey", "") }
+/// Gives each device of the person a part of the key: any two of them open it together, or one with the code that comes back.
+/// It needs a second device. Do it again after a device was lost, once it is removed: earlier parts and codes are worthless then.
+pub fn AdminKey.share(k: AdminKey) -> Ask<AdminKeySheet> { k.tenant.manage("shareAdminKey", "") }
+/// Asks the other devices of the person to open it here. After a `sync` there and one here, `state` has the answer.
+pub fn AdminKey.ask(k: AdminKey, reason: str) -> Ask<Done> { k.tenant.arrange("askForAdminKey", ",\"reason\":${q(reason)}") }
+/// Opens it with the printed code.
+pub fn AdminKey.open(k: AdminKey, code: str) -> Ask<Done> { k.tenant.arrange("openAdminKey", ",\"code\":${q(code)}") }
+/// Before the few minutes are over.
+pub fn AdminKey.lock(k: AdminKey) -> Ask<Done> { k.tenant.arrange("lockAdminKey", "") }
+/// What the other devices of the person ask this one, after a `sync`.
+pub fn AdminKey.requests(k: AdminKey) -> Ask<Vec<AdminKeyRequest>> { k.tenant.manage("adminKeyRequests", "") }
+/// Let the person decide: whoever has the other device in hand is administrator then.
+pub fn AdminKey.answer(k: AdminKey, request: AdminKeyRequest, allow: bool) -> Ask<Done> { k.tenant.arrange("answerAdminKey", ",\"id\":${q(request.id)},\"allow\":$allow") }

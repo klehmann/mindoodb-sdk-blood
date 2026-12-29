@@ -10,7 +10,7 @@ pub const INVITATION: str = "mindoolist://join/"
 priv fn items(t: mindoodb.Tenant) -> mindoodb.Database { t.database(NAME) }
 
 pub fn all(t: mindoodb.Tenant) -> mindoodb.Ask<mindoodb.Found<Item>> {
-    items(t).query<Item>(mindoodb.Query { sort_by: [mindoodb.Sort { field: "created" }] })
+    items(t).query<Item>(mindoodb.Query { sort_by: [mindoodb.Sort.ascending("created")] })
 }
 /// `.None` if there is nothing to add.
 pub fn add(t: mindoodb.Tenant, title: str, now: i64) -> Option<mindoodb.Ask<str>> {
