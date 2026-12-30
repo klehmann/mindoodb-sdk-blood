@@ -239,6 +239,7 @@ let status = run(team.request_to_join("Anna Smith/Acme", "Anna's Mac", password)
 On one that is in: `run(team.add_own_device(request))?`. Then on the new one, once with the address of the server:
 `run(team.enter(password, "https://db.example.com"))?`. Whoever has that device can read all that this person can, so take the text from its
 screen, or compare the code of `read_request` first. `own_devices` lists them, `remove_own_device` ends it.
+The list also names the ways back that are set up, as "Rescue device" and "Paper rescue device": keep them.
 
 **An administrator with more than one device.** At first only the device that founded the tenant has the administrator's key. Split, any two devices
 of the person open it together:
