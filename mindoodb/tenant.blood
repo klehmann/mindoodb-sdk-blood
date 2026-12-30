@@ -131,7 +131,7 @@ pub fn Tenant.own_devices(t: Tenant) -> Ask<Vec<OwnDevice>> { t.ask("own_devices
 /// From the next `sync` on it gets nothing any more. If it was stolen, an administrator has to remove it: it can add devices itself.
 pub fn Tenant.remove_own_device(t: Tenant, device: OwnDevice) -> Ask<Done> { t.order("remove_own_device", ",\"id\":${q(device.id)}") }
 
-/// Without any device: `help` of two people, or a printed text with its password. Go on with `enter` if it is not `.Open` afterwards.
+/// Without any device: `help` of two people, or a printed text with its password. If it is not `.Open` afterwards, the same again a minute later.
 pub fn Tenant.recover(t: Tenant, device: str, help: Vec<Help>, password: Password) -> Ask<Status> {
     t.ask("recover", ",\"device\":${q(device)},\"help\":${std.json.encode(help)},\"password\":${password.json()}")
 }

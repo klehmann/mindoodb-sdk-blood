@@ -39,7 +39,8 @@ pub struct AdminKeyRequest { pub id: str, pub device: str = "", pub reason: str 
 /// How far this device is with it.
 pub fn AdminKey.state(k: AdminKey) -> Ask<AdminKeyState> { k.tenant.manage("adminKey", "") }
 /// Gives each device of the person a part of the key: any two of them open it together, or one with the code that comes back.
-/// It needs a second device. Do it again after a device was lost, once it is removed: earlier parts and codes are worthless then.
+/// It needs a second device. Do it again after a device was lost, once it is removed, and destroy the
+/// earlier code: the key stays the same, so a lost device and that code still open it.
 pub fn AdminKey.share(k: AdminKey) -> Ask<AdminKeySheet> { k.tenant.manage("shareAdminKey", "") }
 /// Asks the other devices of the person to open it here. After a `sync` there and one here, `state` has the answer.
 pub fn AdminKey.ask(k: AdminKey, reason: str) -> Ask<Done> { k.tenant.arrange("askForAdminKey", ",\"reason\":${q(reason)}") }
