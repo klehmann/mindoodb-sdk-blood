@@ -147,6 +147,37 @@ lists the fields that two people set at the same time without knowing of each ot
 
 Files belong to a document and go from and to paths, so they can be of any size: `add_file`, `files`, `save_file`, `remove_file`.
 
+## Agents, and the history of fields
+
+A program that acts for somebody, such as an assistant with a language model, signs with the key of that person's device. `as_agent` is the same
+database for it: everything written there says that an agent did it, also in a draft, and `Change.agent` tells it to all members. These are short
+labels, never what somebody asked. The signature proves the device, not the agent.
+
+```blood
+let agent = mindoodb.Agent { via: "mcp", model: .Some("large-1"), run_id: .Some("7f3a") }     // run_id: the same for one request
+let deals = team.database("deals")
+let _ = run(deals.as_agent(agent).update(id, Deal { state: "won" }))?
+```
+
+`set_history_setup` says, once and for all devices, for which fields the database keeps what they had. Then
+
+- `agent_runs` lists what agents did, one entry for each request,
+- `query_history` has the values, with when each came and went and who set it,
+- `durations` and `transitions` say how long a field had each value and what came after it,
+- `trend` counts documents at the end of each day, week or longer, and `change_stats` counts changes, such as by person.
+
+```blood
+let _ = run(deals.set_history_setup(.Some(mindoodb.HistorySetup { fields: ["state", "amount"] })))?
+for r in run(deals.agent_runs())?.runs { print("${r.by} ${r.via}: ${r.entries} changes") }
+let then = run(deals.query_history(mindoodb.HistoryQuery { time: .AsOf(date), fields: .Some(["state"]) }))?
+for row in then.rows { print("${row.id} ${row.value} ${row.by}") }
+```
+
+`scan_entries` gives every signed change in the order it came to this device, without its content, for a log or a check of your own.
+
+`create_with(Creating { id_prefix: .Some("person") }, fields)` makes ids that begin with `person_`, and `Query.id_prefix` finds only those. For
+databases with several kinds of documents.
+
 ## Drafts
 
 A draft is a copy to try something out. Nobody else sees it, and it stays when the program ends:

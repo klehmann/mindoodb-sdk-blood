@@ -3,6 +3,6 @@
 /// Blood Native app `v.call` and `cmds.call` hand it to the module of the npm package `mindoodb-blood-native`.
 Package {
     name: "mindoodb"
-    version: "0.0.7"
+    version: "0.0.8"
     caps: []
 }

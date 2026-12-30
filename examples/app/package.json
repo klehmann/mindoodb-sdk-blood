@@ -22,10 +22,10 @@
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
     "react-native-svg": "15.16.0",
-    "mindoodb-react-native": "git+https://github.com/klehmann/mindoodb-sdk-react-native.git#0.0.7",
+    "mindoodb-react-native": "git+https://github.com/klehmann/mindoodb-sdk-react-native.git#0.0.8",
     "@ubjs/react-native": "0.31.0-8",
     "expo-secure-store": "~58.0.0",
-    "mindoodb-blood-native": "git+https://github.com/klehmann/mindoodb-sdk-blood.git#0.0.7"
+    "mindoodb-blood-native": "git+https://github.com/klehmann/mindoodb-sdk-blood.git#0.0.8"
   },
   "private": true,
   "blood-native": {

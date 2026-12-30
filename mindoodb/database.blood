@@ -37,6 +37,8 @@ pub struct Change {
     /// Empty if the device is not known here.
     pub by: str
     pub deleted: bool = false
+    /// Who wrote it for them, see `Database.as_agent`.
+    @std.Json(rename: "attribution") pub agent: Option<Agent> = .None
 }
 @derive(Eq, Show, std.Json)
 pub struct History {
@@ -137,6 +139,21 @@ pub fn Database.create_for<T: std.Json>(db: Database, readers: Vec<str>, fields:
 /// A document that all who have this key can read, see `Tenant.keys`.
 pub fn Database.create_with_key<T: std.Json>(db: Database, key: str, fields: T) -> Ask<str> {
     db.ask("documents", ",\"request\":{\"do\":\"create\",\"key\":${q(key)},\"fields\":${json(fields)}}")
+}
+/// How `Database.create_with` does it.
+@derive(Eq)
+pub struct Creating {
+    /// The id starts with it and `_`: small letters and digits, a letter first, at most ten. For databases with several kinds of documents,
+    /// see `Query.id_prefix`.
+    pub id_prefix: Option<str> = .None
+    /// As in `create_for`.
+    pub readers: Option<Vec<str>> = .None
+    /// As in `create_with_key`.
+    pub key: Option<str> = .None
+}
+pub fn Database.create_with<T: std.Json>(db: Database, how: Creating, fields: T) -> Ask<str> {
+    let more = "\"idPrefix\":${json(how.id_prefix)},\"readers\":${json(how.readers)},\"key\":${json(how.key)}"
+    db.ask("documents", ",\"request\":{\"do\":\"create\",$more,\"fields\":${json(fields)}}")
 }
 /// `.None` if everybody with the key of the database can read it.
 pub fn Database.readers(db: Database, id: str) -> Ask<Option<Vec<Reader>>> { db.ask("documents", Database.request("readers", id, "")) }

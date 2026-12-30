@@ -77,6 +77,8 @@ pub struct Query {
     pub text: str = ""
     pub near: Option<Near> = .None
     pub geo: Option<Geo> = .None
+    /// Only documents whose ids start so, see `Creating.id_prefix`.
+    pub id_prefix: Option<str> = .None
     pub limit: Option<u64> = .None
     pub offset: u64 = 0
     /// What else queries of MindooDB can do, such as `include` and `related`: names, and JSON.
@@ -90,6 +92,7 @@ fn Query.json(query: Query) -> str {
     if !query.text.is_empty() { out.push("\"text\":{\"query\":${q(query.text)}}") }
     if query.near is .Some(n) { out.push("\"near\":${json(n)}") }
     if query.geo is .Some(g) { out.push("\"geo\":{${g.json}${g.names}}") }
+    if query.id_prefix is .Some(p) { out.push("\"idPrefix\":${q(p)}") }
     if query.limit is .Some(n) { out.push("\"limit\":$n") }
     if query.offset > 0 { out.push("\"offset\":${query.offset}") }
     for (name, value) in query.more { out.push("${q(name)}:$value") }
@@ -99,7 +102,7 @@ fn Query.json(query: Query) -> str {
 /// What `Totals` works out of a field.
 @derive(Eq)
 pub enum Total { Sum(str), Average(str), Least(str), Most(str) }
-priv fn Total.json(t: Total) -> str {
+fn Total.json(t: Total) -> str {
     let (op, field) = match t { .Sum(f) => ("sum", f.clone()), .Average(f) => ("avg", f.clone()), .Least(f) => ("min", f.clone()), .Most(f) => ("max", f.clone()) }
     "{\"op\":\"$op\",\"field\":${q(field)}}"
 }

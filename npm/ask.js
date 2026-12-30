@@ -171,7 +171,7 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
     undelete_doc: (a, db) => db.undelete(a.id),
     async history(a, db) {
       const { changes, next } = await db.history(a.id, a.from, a.limit)
-      return { changes: changes.map(({ date, ...c }) => ({ ...c, at: date.getTime() })), next }
+      return { changes: changes.map(({ date, agent, ...c }) => ({ ...c, at: date.getTime(), attribution: agent })), next }
     },
     restore_doc: (a, db) => db.restore(a.id, { id: a.change }),
 

@@ -1,0 +1,342 @@
+namespace mindoodb
+
+/// Acts for the person at this device, see `Database.as_agent`. Short labels, never prompts or contents.
+@derive(Eq, Show, std.Json)
+pub struct Agent {
+    /// Its way in, such as `mcp`, or the name of your program.
+    pub via: str
+    /// The app whose tool it used.
+    pub app: Option<str> = .None
+    pub tool: Option<str> = .None
+    pub model: Option<str> = .None
+    /// The same for all changes of one request, for `Database.agent_runs`.
+    @std.Json(rename: "runId") pub run_id: Option<str> = .None
+    /// The person agreed to this step before.
+    pub confirmed: bool = false
+}
+/// The same database for an agent that acts for the person at this device: all that is written with it says so, also files and what is
+/// deleted. Others see it in the `history`. Works with a database of a draft, too. It says what your program claims; the signature is
+/// still that of this device.
+pub fn Database.as_agent(db: Database, agent: Agent) -> Database {
+    let labels: Vec<str> = ["\"kind\":\"agent\",\"via\":${q(agent.via)},\"confirmed\":${agent.confirmed}"]
+    if agent.app is .Some(a) { labels.push("\"app\":${q(a)}") }
+    if agent.tool is .Some(t) { labels.push("\"tool\":${q(t)}") }
+    if agent.model is .Some(m) { labels.push("\"model\":${q(m)}") }
+    if agent.run_id is .Some(r) { labels.push("\"runId\":${q(r)}") }
+    Database { tenant: db.tenant.clone(), name: "agent:{${std.text.join(labels, ",")}}/${db.name}" }
+}
+
+/// Whose word counts for when something changed.
+@derive(Copy, Eq, Show, std.Json)
+pub enum TimeBasis {
+    /// What the devices said when they wrote.
+    @std.Json(rename: "author") Author
+    /// Only what a server has received counts, at the time when it did.
+    @std.Json(rename: "trusted") Confirmed
+}
+/// What the history index of a database knows, see `Database.set_history_setup`.
+@derive(Eq, Show, std.Json)
+pub struct HistorySetup {
+    /// At most 32, such as `state` or `address.city`.
+    pub fields: Vec<str> = []
+    @std.Json(rename: "timeBasis") pub time_basis: TimeBasis = .Author
+    /// Changes of one person that are not further apart are one.
+    @std.Json(rename: "coalesceSeconds") pub coalesce_seconds: f64 = 0.0
+    /// The changes of one run of an agent are one.
+    @std.Json(rename: "coalesceAgentRuns") pub coalesce_agent_runs: bool = false
+    /// What ended before is left out.
+    @std.Json(rename: "retentionDays") pub retention_days: Option<f64> = .None
+    /// Only documents whose ids start so, see `Creating.id_prefix`. None means all.
+    @std.Json(rename: "idPrefixes") pub id_prefixes: Vec<str> = []
+}
+
+/// `Full` if the index knows the whole time that was asked for. It does not if it began later, see `HistorySetup.retention_days`, or if a
+/// server has not received all yet.
+@derive(Copy, Eq, Show, std.Json)
+pub enum HistoryCoverage {
+    @std.Json(rename: "full") Full
+    @std.Json(rename: "partial") Partial
+    @std.Json(rename: "building") Building
+}
+
+/// When a value has to have been there, in milliseconds since 1970.
+@derive(Copy, Eq)
+pub enum HistoryTime {
+    All
+    /// Right before.
+    AsOf(i64)
+    /// At some time from the first on, before the second.
+    FromTo(i64, i64)
+    /// The same with the second.
+    Between(i64, i64)
+    /// From beginning to end.
+    ContainedIn(i64, i64)
+}
+priv fn HistoryTime.json(t: HistoryTime) -> str {
+    match t {
+        .All => "{\"all\":true}"
+        .AsOf(at) => "{\"asOf\":$at}"
+        .FromTo(a, b) => "{\"fromTo\":[$a,$b]}"
+        .Between(a, b) => "{\"between\":[$a,$b]}"
+        .ContainedIn(a, b) => "{\"containedIn\":[$a,$b]}"
+    }
+}
+/// For `Database.query_history`.
+@derive(Eq)
+pub struct HistoryQuery {
+    pub time: HistoryTime = .All
+    pub id: Option<str> = .None
+    pub id_prefix: Option<str> = .None
+    /// `.None`: all of the setup.
+    pub fields: Option<Vec<str>> = .None
+    /// About the document when the value was set. Knows only the fields of the setup.
+    pub filter: Option<Filter> = .None
+    /// Only what an agent set, or only the rest.
+    pub by_agent: Option<bool> = .None
+    pub newest_first: bool = false
+    pub limit: Option<u64> = .None
+    pub offset: u64 = 0
+}
+/// A value of a field, and how long it was there. Times are milliseconds since 1970.
+@derive(Eq, Show, std.Json)
+pub struct HistoryRow {
+    @std.Json(rename: "docId") pub id: str
+    pub field: str
+    /// JSON.
+    @std.Json(raw) pub value: str
+    @std.Json(rename: "validFrom") pub valid_from: i64
+    /// `.None`: it is still there.
+    @std.Json(rename: "validTo") pub valid_to: Option<i64> = .None
+    /// Who set it. Empty if the device is not known here.
+    pub by: str
+    /// The key that the device signs with.
+    pub author: str
+    pub agent: Option<Agent> = .None
+}
+@derive(Eq, Show, std.Json)
+pub struct HistoryRows {
+    pub rows: Vec<HistoryRow> = []
+    /// On all pages.
+    pub total: u64
+    pub coverage: HistoryCoverage
+}
+
+/// From the first moment on, before the second, in milliseconds since 1970.
+@derive(Eq)
+pub struct HistoryRange {
+    pub from: i64
+    pub to: i64
+    /// About the document at that time. Knows only the fields of the setup.
+    pub filter: Option<Filter> = .None
+    pub id_prefix: Option<str> = .None
+}
+priv fn HistoryRange.json(r: HistoryRange) -> str {
+    let filter: str = if r.filter is .Some(f) { f.json.clone() } else { "null" }
+    "\"range\":[${r.from},${r.to}],\"filter\":$filter,\"idPrefix\":${json(r.id_prefix)}"
+}
+/// For how long a field had a value, over all documents.
+@derive(Eq, Show, std.Json)
+pub struct ValueDuration {
+    /// JSON.
+    @std.Json(raw) pub value: str
+    /// How often.
+    pub count: u64
+    /// In how many documents.
+    pub docs: u64
+    @std.Json(rename: "totalMs") pub total_ms: f64
+    @std.Json(rename: "avgMs") pub avg_ms: f64
+    @std.Json(rename: "minMs") pub min_ms: f64
+    @std.Json(rename: "maxMs") pub max_ms: f64
+    @std.Json(rename: "medianMs") pub median_ms: f64
+    /// Nine of ten were not longer.
+    @std.Json(rename: "p90Ms") pub p90_ms: f64
+}
+@derive(Eq, Show, std.Json)
+pub struct Durations { pub values: Vec<ValueDuration> = [], pub coverage: HistoryCoverage }
+/// How often a field went from one value to another.
+@derive(Eq, Show, std.Json)
+pub struct Transition {
+    /// JSON, `null` if it had no value before.
+    @std.Json(raw) pub from: str = "null"
+    /// JSON.
+    @std.Json(raw) pub to: str
+    pub count: u64
+    /// How long the value before had been there.
+    @std.Json(rename: "avgAfterMs") pub avg_after_ms: Option<f64> = .None
+}
+@derive(Eq, Show, std.Json)
+pub struct Transitions { pub transitions: Vec<Transition> = [], pub coverage: HistoryCoverage }
+
+/// Weeks begin on Monday.
+@derive(Copy, Eq)
+pub enum Bucket { Day, Week, Month, Quarter, Year, Milliseconds(i64) }
+/// For `Database.trend`.
+@derive(Eq)
+pub struct TrendQuery {
+    pub range: HistoryRange
+    pub bucket: Bucket
+    /// Where days begin: 60 for one hour ahead of UTC.
+    pub utc_offset_minutes: i64 = 0
+    pub group_by: Option<str> = .None
+    /// Each with a name for `TrendPoint.totals`.
+    pub totals: Vec<(str, Total)> = []
+}
+@derive(std.Json)
+pub struct TrendPoint {
+    pub start: i64
+    pub end: i64
+    /// Such as `2026-01`.
+    pub label: str
+    /// JSON: the value of `group_by`.
+    @std.Json(raw) pub key: str = "null"
+    /// How many documents there were at the end.
+    pub count: u64
+    pub totals: Map<str, f64> = Map.new()
+}
+/// Has no points for times and groups without documents.
+@derive(std.Json)
+pub struct Trend { pub points: Vec<TrendPoint> = [], pub coverage: HistoryCoverage }
+
+/// What `Database.change_stats` counts by. `Author` has the names of people, `Agent` is `agent` or `user`.
+@derive(Copy, Eq)
+pub enum ChangesBy { Author, Document, Field, Agent, App, Tool, Run }
+@derive(Eq, Show, std.Json)
+pub struct ChangeStat {
+    pub key: str
+    /// How often a field got another value.
+    pub changes: u64
+    /// The same with the first value of a field.
+    pub sets: u64
+}
+/// The most changed first.
+@derive(Eq, Show, std.Json)
+pub struct ChangeStats { pub stats: Vec<ChangeStat> = [], pub coverage: HistoryCoverage }
+
+/// For `Database.agent_runs`.
+@derive(Eq)
+pub struct AgentRunsQuery {
+    /// From the first moment on, before the second.
+    pub range: Option<(i64, i64)> = .None
+    pub id: Option<str> = .None
+    pub id_prefix: Option<str> = .None
+    pub via: Option<str> = .None
+    pub app: Option<str> = .None
+    /// At most 1000.
+    pub limit: u64 = 100
+    /// `AgentRuns.next` of the page before.
+    pub after: Option<str> = .None
+}
+@derive(Eq, Show, std.Json)
+pub struct AgentRunDocument {
+    @std.Json(rename: "docId") pub id: str
+    pub from: i64
+    pub to: i64
+    /// All that it changed, also those that are not in the setup.
+    pub fields: Vec<str> = []
+    pub tools: Vec<str> = []
+    pub entries: u64
+}
+/// What an agent did on one request.
+@derive(Eq, Show, std.Json)
+pub struct AgentRun {
+    /// `.None` for a change without one, which is a run of its own.
+    @std.Json(rename: "runId") pub run_id: Option<str> = .None
+    pub from: i64
+    pub to: i64
+    /// For whom it did it.
+    pub by: str
+    /// The key that the device signs with.
+    pub author: str
+    pub via: str
+    pub app: Option<str> = .None
+    pub model: Option<str> = .None
+    pub tools: Vec<str> = []
+    /// How many changes.
+    pub entries: u64
+    /// The person agreed to each of them.
+    pub confirmed: bool = false
+    pub docs: Vec<AgentRunDocument> = []
+}
+@derive(Eq, Show, std.Json)
+pub struct AgentRuns {
+    /// The last one first.
+    pub runs: Vec<AgentRun> = []
+    /// For `after`, if there are more.
+    @std.Json(rename: "nextCursor") pub next: Option<str> = .None
+    pub coverage: HistoryCoverage
+}
+
+/// A signed change as it is kept, without its content.
+@derive(Eq, Show, std.Json)
+pub struct Entry {
+    pub id: str
+    @std.Json(rename: "docId") pub doc_id: str
+    /// Such as `doc_create`, `doc_change` or `doc_delete`.
+    pub kind: str
+    /// What the device said when it wrote, in milliseconds since 1970.
+    @std.Json(rename: "at") pub date: i64
+    /// When a server received it, with its signature. `.None`: no server has it yet, as far as is known here.
+    @std.Json(rename: "receivedAt") pub received_at: Option<i64> = .None
+    /// Empty if the device is not known here.
+    pub by: str
+    /// The key that the device signed with.
+    pub author: str
+    /// The entries it builds on.
+    @std.Json(rename: "dependsOn") pub depends_on: Vec<str> = []
+    /// Bytes of the content.
+    pub size: u64
+}
+@derive(Eq, Show, std.Json)
+pub struct Entries {
+    pub entries: Vec<Entry> = []
+    /// For `since` in the next call.
+    pub next: str
+    /// There are more right now.
+    pub more: bool = false
+}
+
+fn Database.about<T>(db: Database, what: str, query: str) -> Ask<T> { db.ask("documents", ",\"request\":{\"do\":\"$what\",\"query\":{$query}}") }
+
+/// `.None` if there is no history index.
+pub fn Database.history_setup(db: Database) -> Ask<Option<HistorySetup>> { db.ask("documents", ",\"request\":{\"do\":\"historySetup\"}") }
+/// Says which fields have a history index, for everybody and also for what was written before: each device builds its own when somebody
+/// asks. What follows here needs it. `.None` removes it.
+pub fn Database.set_history_setup(db: Database, setup: Option<HistorySetup>) -> Ask<Done> {
+    db.order("documents", ",\"request\":{\"do\":\"setHistorySetup\",\"setup\":${json(setup)}}")
+}
+/// The values that fields had, with who set them and how long they were there.
+pub fn Database.query_history(db: Database, query: HistoryQuery = HistoryQuery {}) -> Ask<HistoryRows> {
+    let filter: str = if query.filter is .Some(f) { f.json.clone() } else { "null" }
+    let order: str = if query.newest_first { "descending" } else { "ascending" }
+    let which = "\"time\":${query.time.json()},\"docId\":${json(query.id)},\"idPrefix\":${json(query.id_prefix)},\"fields\":${json(query.fields)}"
+    db.about("queryHistory", "$which,\"filter\":$filter,\"agent\":${json(query.by_agent)},\"direction\":\"$order\",\"limit\":${json(query.limit)},\"offset\":${query.offset}")
+}
+/// What agents did, one entry for each request. Finds those that were marked with `as_agent`.
+pub fn Database.agent_runs(db: Database, query: AgentRunsQuery = AgentRunsQuery {}) -> Ask<AgentRuns> {
+    let range = if query.range is .Some((from, to)) { "[$from,$to]" } else { "null" }
+    let which = "\"range\":$range,\"docId\":${json(query.id)},\"idPrefix\":${json(query.id_prefix)}"
+    db.about("agentRuns", "$which,\"via\":${json(query.via)},\"app\":${json(query.app)},\"limit\":${query.limit},\"after\":${json(query.after)}")
+}
+/// For how long the field had each of its values.
+pub fn Database.durations(db: Database, field: str, range: HistoryRange) -> Ask<Durations> { db.about("durations", "${range.json()},\"field\":${q(field)}") }
+/// From which value to which others the field went.
+pub fn Database.transitions(db: Database, field: str, range: HistoryRange) -> Ask<Transitions> { db.about("transitions", "${range.json()},\"field\":${q(field)}") }
+/// How many documents there were at the end of each day, week or longer.
+pub fn Database.trend(db: Database, query: TrendQuery) -> Ask<Trend> {
+    let bucket = match query.bucket { .Day => "\"day\"", .Week => "\"week\"", .Month => "\"month\"", .Quarter => "\"quarter\"", .Year => "\"year\"", .Milliseconds(n) => "$n" }
+    let all: Vec<str> = []
+    for (name, total) in query.totals { all.push("${q(name)}:${total.json()}") }
+    db.about("trend", "${query.range.json()},\"bucket\":$bucket,\"utcOffsetMinutes\":${query.utc_offset_minutes},\"groupBy\":${json(query.group_by)},\"totals\":{${std.text.join(all, ",")}}")
+}
+/// How often fields were changed. Without `fields` all of the setup.
+pub fn Database.change_stats(db: Database, by: ChangesBy, range: HistoryRange, fields: Option<Vec<str>> = .None, limit: Option<u64> = .None) -> Ask<ChangeStats> {
+    let group = match by { .Author => "_author", .Document => "docId", .Field => "field", .Agent => "_agent", .App => "_app", .Tool => "_tool", .Run => "_runId" }
+    db.about("changeStats", "${range.json()},\"groupBy\":\"$group\",\"fields\":${json(fields)},\"limit\":${json(limit)}")
+}
+
+/// The signed changes that came to this device since the last time, in the order they came, for a log or a check of your own. Keep
+/// `next` for the next time; it is only good for the database on this device. One comes again when a server has confirmed it, now with
+/// `Entry.received_at`.
+pub fn Database.scan_entries(db: Database, since: Option<str> = .None, limit: u64 = 200) -> Ask<Entries> {
+    db.ask("documents", ",\"request\":{\"do\":\"scanEntries\",\"since\":${json(since)},\"limit\":$limit}")
+}

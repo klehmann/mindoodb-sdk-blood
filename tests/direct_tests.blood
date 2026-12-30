@@ -300,6 +300,86 @@ test "keys, readers, and what people get" {
 }
 
 @derive(Eq, Show, std.Json)
+struct Deal { state: mindoodb.Tagged, amount: u64 = 0 }
+@derive(Eq, Show, std.Json)
+struct Amount { amount: u64 }
+
+test "agents say who they are, and fields have a history" {
+    provide { std.sys.Host, mindoodb_direct.Library } {
+        let dir = std.r#test.TempDir.with_prefix("mindoodb")?
+        defer dir.close_quiet()
+        let t = made(dir)?
+        let deals = t.database("deals")
+        assert mindoodb_direct.run(deals.history_setup())?.is_none()
+        assert (try mindoodb_direct.run(deals.agent_runs())).is_err()
+        let setup = mindoodb.HistorySetup { fields: ["state", "amount"], coalesce_agent_runs: true, retention_days: .Some(30.0) }
+        let _ = checked(deals.set_history_setup(.Some(setup.clone())))?
+        assert mindoodb_direct.run(deals.history_setup())? == .Some(setup)
+
+        let how = mindoodb.Creating { id_prefix: .Some("deal") }
+        let id = mindoodb_direct.run(deals.create_with(how, Deal { state: mindoodb.atomic("open"), amount: 5 }))?
+        let _ = mindoodb_direct.run(deals.create(Deal { state: mindoodb.atomic("open") }))?
+        assert id.starts_with("deal_")
+        assert (try mindoodb_direct.run(deals.create_with(mindoodb.Creating { id_prefix: .Some("Deal!") }, Line { name: "x" }))).is_err()
+        let found = mindoodb_direct.run(deals.query<Amount>(mindoodb.Query { id_prefix: .Some("deal") }))?.rows
+        assert found.len() == 1 && found[0].id == id
+        let _ = mindoodb_direct.next(5)?
+        let agent = mindoodb.Agent { via: "mcp", tool: .Some("deals/close"), model: .Some("large"), run_id: .Some("r1") }
+        let draft = mindoodb_direct.run(t.create_draft())?
+        let e = mindoodb.Edits.new()
+        e.set(mindoodb.at("state"), mindoodb.atomic("won"))
+        let _ = mindoodb_direct.run(draft.database("deals").as_agent(agent).edit(id, e))?
+        assert mindoodb_direct.run(draft.commit())?
+        let _ = mindoodb_direct.next(5)?
+        let confirmed = mindoodb.Agent { via: "mcp", confirmed: true }
+        let _ = mindoodb_direct.run(deals.as_agent(confirmed).update(id, Amount { amount: 7 }))?
+        assert (try mindoodb_direct.run(deals.as_agent(mindoodb.Agent { via: "" }).create(Line { name: "x" }))).is_err()
+        let changes = mindoodb_direct.run(deals.history(id))?.changes
+        assert changes.len() == 3 && changes[0].agent.is_none() && changes[1].agent == .Some(agent.clone()) && changes[2].agent == .Some(confirmed)
+
+        let states = mindoodb.HistoryQuery { id: .Some(id.clone()), fields: .Some(["state"]) }
+        let seen = mindoodb_direct.run(deals.query_history(states))?
+        assert seen.total == 2 && seen.coverage == .Partial && seen.rows[0].value == "\"open\"" && seen.rows[1].value == "\"won\""
+        let won = seen.rows[1].clone()
+        assert seen.rows[0].valid_to == .Some(won.valid_from) && won.valid_to.is_none() && won.agent == .Some(agent) && won.by == "cn=Anna/o=Test"
+        let then = mindoodb.HistoryQuery { time: .AsOf(won.valid_from), id: .Some(id.clone()), fields: .Some(["state"]) }
+        assert mindoodb_direct.run(deals.query_history(then))?.rows[0].value == "\"open\""
+        let theirs = mindoodb_direct.run(deals.query_history(mindoodb.HistoryQuery { by_agent: .Some(true), newest_first: true }))?.rows
+        assert theirs.len() == 2 && theirs[0].value == "7"
+
+        let last = mindoodb_direct.run(deals.agent_runs(mindoodb.AgentRunsQuery { limit: 1 }))?
+        assert last.runs.len() == 1 && last.runs[0].confirmed && last.runs[0].run_id.is_none()
+        let from = changes[0].date
+        let to = changes[2].date + 1
+        let before = mindoodb_direct.run(deals.agent_runs(mindoodb.AgentRunsQuery { after: last.next.clone(), range: .Some((from, to)) }))?
+        assert before.runs.len() == 1 && before.runs[0].run_id == .Some("r1") && before.runs[0].docs[0].id == id && before.next.is_none()
+
+        let range = mindoodb.HistoryRange { from, to, id_prefix: .Some("deal") }
+        let times = mindoodb_direct.run(deals.durations("state", range))?.values
+        assert times.len() == 2 && times[0].count == 1 && times[0].docs == 1 && times[0].total_ms > 0.0
+        let ways = mindoodb_direct.run(deals.transitions("state", range))?.transitions
+        let known = false
+        for w in ways { if w.from == "\"open\"" && w.to == "\"won\"" && w.avg_after_ms.is_some() { known = true } }
+        assert known
+        let only = mindoodb.HistoryRange { from, to, filter: .Some(mindoodb.eq("state", "won")) }
+        let trend = mindoodb_direct.run(deals.trend(mindoodb.TrendQuery { range: only, bucket: .Day, group_by: .Some("state"), totals: [("sum", .Sum("amount"))] }))?
+        let point = trend.points[trend.points.len() - 1]
+        assert point.key == "\"won\"" && point.count == 1 && point.totals.get("sum")? == 7.0
+        let stats = mindoodb_direct.run(deals.change_stats(.Agent, range))?.stats
+        assert stats[0].key == "agent" && stats[0].changes == 2
+
+        let first = mindoodb_direct.run(deals.scan_entries(.None, 1))?
+        assert first.more && first.entries[0].by == "cn=Anna/o=Test" && first.entries[0].received_at.is_none()
+        let rest = mindoodb_direct.run(deals.scan_entries(.Some(first.next.clone())))?
+        assert !rest.more && !rest.entries.is_empty()
+        assert mindoodb_direct.run(deals.scan_entries(.Some(rest.next.clone())))?.entries.is_empty()
+        let _ = checked(deals.set_history_setup(.None))?
+        assert mindoodb_direct.run(deals.history_setup())?.is_none()
+        let _ = checked(t.close())?
+    }
+}
+
+@derive(Eq, Show, std.Json)
 struct Price { price: u64 = 0 }
 
 test "drafts, copies, another password and the way back" {
