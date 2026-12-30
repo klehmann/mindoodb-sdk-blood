@@ -25,6 +25,8 @@ pub struct MemberDevice {
     /// It shall delete the tenant when it connects next.
     @std.Json(rename: "shallWipe") pub shall_wipe: bool = false
     @std.Json(rename: "isThis") pub is_this: bool = false
+    /// The `id` of the device that added it. None if an administrator let it in.
+    @std.Json(rename: "addedBy") pub added_by: Option<str> = .None
 }
 @derive(Eq, Show, std.Json)
 pub struct MemberGroup { pub name: str, pub members: Vec<str> = [] }

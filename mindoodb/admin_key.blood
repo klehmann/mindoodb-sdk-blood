@@ -41,7 +41,13 @@ pub fn AdminKey.state(k: AdminKey) -> Ask<AdminKeyState> { k.tenant.manage("admi
 /// Gives each device of the person a part of the key: any two of them open it together, or one with the code that comes back.
 /// It needs a second device. Do it again after a device was lost, once it is removed, and destroy the
 /// earlier code: the key stays the same, so a lost device and that code still open it.
-pub fn AdminKey.share(k: AdminKey) -> Ask<AdminKeySheet> { k.tenant.manage("shareAdminKey", "") }
+///
+/// Without `devices`, all of the person's devices get a part. That fails if a device that has been removed had added some
+/// of them, since a thief may have done it: look at `added_by` of your own `devices` in `members`, remove those you do not
+/// know, and pass the others.
+pub fn AdminKey.share(k: AdminKey, devices: Option<Vec<MemberDevice>> = .None) -> Ask<AdminKeySheet> {
+    k.tenant.manage("shareAdminKey", ",\"devices\":${json(devices.map(|all| all.map(|d| d.id)))}")
+}
 /// Asks the other devices of the person to open it here. After a `sync` there and one here, `state` has the answer.
 pub fn AdminKey.ask(k: AdminKey, reason: str) -> Ask<Done> { k.tenant.arrange("askForAdminKey", ",\"reason\":${q(reason)}") }
 /// Opens it with the printed code.

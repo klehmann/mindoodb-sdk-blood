@@ -249,7 +249,17 @@ let sheet = run(laptop.admin_key().share())?   // after a second device was adde
 
 From then on, whatever only an administrator can do needs the open key. `admin_key().ask("Let Ben in")` asks the other devices, `requests()`
 and `answer(request, true)` answer there once the person agreed, and after a `sync` on both sides `state()` is `.Open` for five minutes.
-`open(code)` takes the printed code instead. After a device was lost, open the key, remove the device and split it again.
+`open(code)` takes the printed code instead, also there only at a device of the person.
+
+- **Nothing is split by itself.** Call `share` right after the second device was added. With only one device it fails.
+- A device that is added while the key is locked gets no part: open the key and call `share` again. `state()` lists the devices with a part.
+- Keep the printed code away from the devices. Whoever has one of them with its password, and the code, is administrator.
+- An administrator needs two papers: this one opens the administrator's key but does not bring back the data. The one of
+  `recovery().create_sheet` below brings back the data, but not that key. After all devices were lost, use that one first, then this one.
+- After a device was lost, open the key and look at the person's own `devices` in `administration().members()`. `added_by` says which device
+  added one. Remove the lost one and every one that the person does not know, call `share` again and destroy the earlier code. If one that was
+  removed had added some of those that are left, `share` wants to be told which `devices` shall have a part. Print a new recovery paper, too.
+- It is still the same key: a lost device with its password and an earlier code, or two lost devices, can open it.
 
 **When all devices are lost,** nobody can bring a person back afterwards, not even the administrator. Two ways work if they are chosen in time:
 
