@@ -3,12 +3,12 @@
 #   get-library.sh [DIRECTORY]        mindoodb-lib if there is none
 # MINDOODB_LIBRARY_FROM is another place to get it from: an address, or a directory on this computer.
 set -eu
-VERSION=0.0.7
+VERSION=0.0.8
 REPO=klehmann/mindoodb-sdk-blood
 FROM=${MINDOODB_LIBRARY_FROM:-https://github.com/$REPO/releases/download/$VERSION}
 # Written by scripts/release.sh.
 SUMS='
-macos-arm64 1512c25f34a8a8e9ace4ca60e3f6fc436a20427d5a7d16265aeee5493122e602
+macos-arm64 4c430d4015748827e25a3c8b59536fb78e930186c756466abe0f4350c9ccde52
 '
 to=${1:-mindoodb-lib}
 platform=$(uname -s)-$(uname -m)
