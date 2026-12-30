@@ -421,6 +421,9 @@ test "drafts, copies, another password and the way back" {
 
         assert mindoodb_direct.run(t.recovery().contacts())?.is_none()
         assert mindoodb_direct.run(t.admin_key().state())?.access == .Whole
+        let mine = mindoodb_direct.run(t.administration().members())?[0].devices.clone()
+        assert mine.len() == 1 && mine[0].added_by.is_none()
+        assert (try mindoodb_direct.run(t.admin_key().share(.Some(mine)))) is .Err(e) && e.why.contains("no server is set")
         assert (try mindoodb_direct.run(t.change_password("guess", "new"))).is_err()
         let _ = mindoodb_direct.run(t.change_password("secret", "new"))?
         let _ = mindoodb_direct.run(t.close())?

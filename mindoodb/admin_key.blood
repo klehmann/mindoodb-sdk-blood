@@ -46,7 +46,11 @@ pub fn AdminKey.state(k: AdminKey) -> Ask<AdminKeyState> { k.tenant.manage("admi
 /// of them, since a thief may have done it: look at `added_by` of your own `devices` in `members`, remove those you do not
 /// know, and pass the others.
 pub fn AdminKey.share(k: AdminKey, devices: Option<Vec<MemberDevice>> = .None) -> Ask<AdminKeySheet> {
-    k.tenant.manage("shareAdminKey", ",\"devices\":${json(devices.map(|all| all.map(|d| d.id)))}")
+    let ids = match devices {
+        .Some(all) => json(all.map(|d| d.id.clone()))
+        .None => "null"
+    }
+    k.tenant.manage("shareAdminKey", ",\"devices\":${ids}")
 }
 /// Asks the other devices of the person to open it here. After a `sync` there and one here, `state` has the answer.
 pub fn AdminKey.ask(k: AdminKey, reason: str) -> Ask<Done> { k.tenant.arrange("askForAdminKey", ",\"reason\":${q(reason)}") }
