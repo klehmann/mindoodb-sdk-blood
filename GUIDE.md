@@ -199,6 +199,13 @@ let done = run(team.sync(["list"]))?
 ```
 
 `publish` needs the identity file of somebody who may create tenants on that server.
+[Install a MindooDB server](https://github.com/klehmann/mindoodb-rs/blob/main/README-server.md) tells how to get a server of your own, and that file.
+
+**To test, take ours:** everybody may put a tenant on `https://demo-server1.mindoodb.com`, without an identity file. Use it for test data only, which may be deleted.
+
+```blood
+let _ = run(team.publish("https://demo-server1.mindoodb.com", "", ""))?
+```
 
 `Syncing` decides when: call `want()` after each change here (`watch`, in an app `changes`) and on the server (`follow_server`, in an app
 `server_changes`), start a sync while `running`, and give the result to `done(..)`. It runs one at a time, and once more if something changed
