@@ -236,5 +236,5 @@ pub fn Database.changes(db: Database) -> str { "[${q(db.tenant.dir)},${q(db.name
 /// The same for what is new on the server: time for `sync`. An app hears it also when it comes back to the front.
 pub fn Tenant.follow_server(t: Tenant) -> Ask<u32> { t.ask("follow_server", "") }
 pub fn Tenant.server_changes(t: Tenant) -> str { "[${q(t.dir)}]" }
-/// Ends what `watch` or `follow_server` began.
+/// Ends what `watch`, `follow_server` or `Live.follow` began.
 pub fn stop(id: u32) -> Ask<Done> { Ask { json: "{\"m\":\"stop\",\"id\":$id}" } }

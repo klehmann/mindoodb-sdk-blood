@@ -13,6 +13,8 @@ pub struct Syncing {
     pub offline: bool = false
     /// Why.
     pub why: str = ""
+    /// Of what kind that is: with `.Network` it is worth trying again, with `.Revoked` it is not.
+    pub kind: ErrorKind = .Other
     /// All together.
     pub received: u64 = 0
     pub sent: u64 = 0
@@ -29,10 +31,11 @@ pub fn Syncing.done(mut s: Syncing, result: std.Result<Synced, Failed>) {
         .Ok(now) => {
             s.offline = false
             s.why = ""
+            s.kind = .Other
             s.received += now.received
             s.sent += now.sent
             if again { s.want() }
         }
-        .Err(e) => { s.offline = true; s.why = e.why.clone() }
+        .Err(e) => { s.offline = true; s.why = e.why.clone(); s.kind = e.kind }
     }
 }

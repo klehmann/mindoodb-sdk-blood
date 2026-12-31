@@ -6,5 +6,5 @@ Package {
         Dep { name: "mindoodb_direct", source: .Path { path: "../../direct" }, allow_ffi: true }
         Dep { name: "shopping", source: .Path { path: "../list" } }
     ]
-    ffi: Ffi { macos: Link { lib_dirs: ["mindoodb-lib"] } }
+    ffi: Ffi { macos: Link { lib_dirs: ["mindoodb-lib"] }, linux: Link { lib_dirs: ["mindoodb-lib"] } }
 }

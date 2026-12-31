@@ -3,11 +3,13 @@
 /// in `ffi: Ffi { macos: Link { lib_dirs: ["mindoodb-lib"] } }`.
 Package {
     name: "mindoodb_direct"
-    version: "0.0.8"
+    version: "0.0.9"
     caps: []
     deps: [Dep { name: "mindoodb" }]
     ffi: Ffi {
         symbols: ["mdb_call", "mdb_take", "mdb_start", "mdb_next", "mdb_abi"]
         macos: Link { libs: ["mdb_c"], frameworks: ["Security", "CoreFoundation", "SystemConfiguration"] }
+        // There is no library for others to get yet: this is for the tests.
+        linux: Link { libs: ["mdb_c", "m", "dl", "gcc_s"] }
     }
 }

@@ -107,8 +107,8 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
     close: async (a) => close(a.tenant),
     async publish(a) {
       await tenant(a.tenant).publish(a.url, a.identity ? { file: a.identity, password: a.identity_password } : undefined)
-      // Whoever wanted to hear of the server did so before there was one.
-      for (const l of listeners) if (l.tenant === a.tenant && !l.db) l.begin()
+      // Whoever wanted to hear of the server, or by it, did so before there was one.
+      for (const l of listeners) if (l.tenant === a.tenant && (!l.db || l.live)) l.begin()
       return state(a.tenant)
     },
     invite: (a) => tenant(a.tenant).invite({ days: a.days, person: maybe(a.person) }),
@@ -122,6 +122,10 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
     // All that administrators do, keys, guests and recovery.
     manage: (a) => manage(a.tenant, a.request),
     request_to_be_admin: async (a) => manage(a.tenant, { do: 'requestToBeAdmin', label: a.device, password: await secret(a.password) }),
+    async ask_for_admin_key_and_wait(a) {
+      const { openUntil, ...state } = await tenant(a.tenant).adminKey.askAndWait(a.reason, { timeout: a.seconds * 1000 })
+      return { ...state, until: openUntil?.getTime() ?? null }
+    },
     guest: ({ request }) => {
       if (!Object.hasOwn(guest, request.do)) throw new Error(`a guest cannot \`${request.do}\``)
       return guest[request.do](request)
@@ -207,24 +211,31 @@ export function module({ sdk, place, keychain, tenants = new Map() }) {
     } catch (e) {
       // A guest whose PIN is wrong, or whose link does not work any more.
       const refused = e?.name === 'GuestRefused' ? { isLocked: e.isLocked, attemptsLeft: e.attemptsLeft } : undefined
-      return JSON.stringify({ error: message(e) || 'unknown', refused })
+      return JSON.stringify({ error: message(e) || 'unknown', kind: e?.kind, retryAfter: e?.retryAfter, refused })
     }
   }
+
+  const problem = (why) => { for (const l of listeners) if (l.problems) l.run(why) }
 
   return {
     ask,
     /** For what nobody waits for: if it fails, whoever listens to `problems` hears why. */
     async tell(question) {
       const { error } = JSON.parse(await ask(question))
-      if (error) for (const l of listeners) if (l.problems) l.run(error)
+      if (error) problem(error)
     },
-    /** `changes` of a database, or without one what is new on the server, and `problems`. */
-    addListener(event, run, name, db) {
-      if (event !== 'changes' && event !== 'problems') throw new Error(`mindoodb has no event ${event}`)
-      const l = { run, tenant: name, db, problems: event === 'problems', stop: undefined }
+    /** `changes` of a database, or without one what is new on the server, `live` messages of a database, and `problems`. */
+    addListener(event, run, name, db, key) {
+      if (!['changes', 'live', 'problems'].includes(event)) throw new Error(`mindoodb has no event ${event}`)
+      const l = { run, tenant: name, db, problems: event === 'problems', live: event === 'live', stop: undefined }
       l.begin = () => {
         l.stop?.()
         if (l.problems) return
+        if (l.live) {
+          const heard = ({ from, kind, data, date }) => run(JSON.stringify({ from, kind, data, at: date.getTime() }))
+          l.stop = tenant(name).database(db).live(maybe(key)).onMessage(heard, (e) => problem(message(e)))
+          return
+        }
         const changed = () => run('')
         l.stop = db === undefined ? tenant(name).onServerChange(changed, () => {}) : tenant(name).database(db).onChange(changed, () => {})
       }

@@ -1,4 +1,4 @@
-// Only for trying: putting a tenant on a server takes somebody who may do that there. `scripts/server.sh identity SIMULATOR`
+// Only for trying: putting a tenant on a server takes somebody who may do that there. `bindings/blood/scripts/server.sh identity SIMULATOR` of mindoodb-rs
 // leaves their identity in the documents of the app, and it is deleted when it is not needed any more.
 import { services } from 'blood-native'
 import { File, Paths } from 'expo-file-system'

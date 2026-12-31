@@ -122,6 +122,7 @@ priv fn follow(t: mindoodb.Tenant, status: mindoodb.Status, seconds: u64) needs 
                 syncing.done(sync.read(reply))
                 say(shopping.status(syncing, "yes"))
             }
+            .Some(.Message { .. }) => {}
             .None => {
                 if syncing.offline { syncing.want() }
                 if status.is_admin {

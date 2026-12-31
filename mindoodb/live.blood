@@ -1,0 +1,39 @@
+namespace mindoodb
+
+/// Messages to whoever has a database open right now, such as "is typing", see `Database.live`.
+@derive(Eq)
+pub struct Live { priv db: Database, priv key: Option<str> }
+
+/// Messages that no server and no device keeps. What must arrive belongs in a document. With a `key` of `Tenant.keys`, only those who have it
+/// can read them, and only those who listen with it hear of them.
+pub fn Database.live(db: Database, key: Option<str> = .None) -> Live { Live { db: db.clone(), key: key.clone() } }
+
+/// Something that a person sent.
+@derive(Eq, Show, std.Json)
+pub struct LiveMessage {
+    /// The name of the person, whose device signed it.
+    pub from: str
+    pub kind: str
+    /// JSON, see `read`.
+    @std.Json(raw) pub data: str = "null"
+    /// By the clock of the sender, in milliseconds since 1970.
+    pub at: i64
+}
+/// `data` as a type of yours.
+pub fn LiveMessage.read<T: std.Json>(m: LiveMessage) -> std.Result<T, Failed> {
+    .Ok(std.json.decode<T>(m.data) catch { e => return .Err(Failed { why: "The message is not what was expected: $e" }) })
+}
+/// What `v.listen` gives an app for `Live.messages`, as its `body`.
+pub fn live_message(body: str) -> std.Result<LiveMessage, Failed> {
+    .Ok(std.json.decode<LiveMessage>(body) catch { e => return .Err(Failed { why: "MindooDB told something strange: $e" }) })
+}
+
+/// Sends it to everyone who listens right now, also on other devices of the same person, but not to this program or app. `kind` is a word of yours.
+/// `data` can have about 8000 bytes as JSON, and a device can send 40 messages in ten seconds. Fails without a connection to the server.
+pub fn Live.send<T: std.Json>(l: Live, kind: str, data: T) -> Ask<Done> {
+    l.db.order("documents", ",\"request\":{\"do\":\"sendLive\",\"kind\":${q(kind)},\"data\":${json(data)},\"key\":${json(l.key)}}")
+}
+/// For `mindoodb_direct.run`: a number that `next` gives with each message, until `stop`. It connects again by itself, but what was sent in between
+/// does not come any more. An app listens instead: `v.listen(key, mindoodb.MODULE, "live", live.messages()) { r => .Heard(mindoodb.live_message(r.body)) }`.
+pub fn Live.follow(l: Live) -> Ask<u32> { l.db.ask("follow_live", ",\"key\":${json(l.key)}") }
+pub fn Live.messages(l: Live) -> str { "[${q(l.db.tenant.dir)},${q(l.db.name)},${json(l.key)}]" }

@@ -11,16 +11,70 @@ pub struct Ask<T> { pub json: str }
 /// The name of the module in a Blood Native app.
 pub const MODULE: str = "mindoodb"
 
+/// What a program can react to. `Failed.why` is for people and says more. There may be more of them later.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ErrorKind {
+    /// It opens nothing: neither the tenant on this device, nor the key of an administrator, nor a sheet for recovery.
+    @std.Json(rename: "wrongPassword") WrongPassword
+    /// No server is set, or none was named.
+    @std.Json(rename: "noServer") NoServer
+    /// The server or the other device cannot be reached, or the connection broke. Trying again later may help.
+    @std.Json(rename: "network") Network
+    /// The server was reached, but failed or gave an answer that was not expected.
+    @std.Json(rename: "server") Server
+    /// The server wants to be left alone for a while, see `Failed.retry_after`.
+    @std.Json(rename: "rateLimited") RateLimited
+    /// The rules of the tenant do not allow it.
+    @std.Json(rename: "accessDenied") AccessDenied
+    /// The server does not let this device in: it does not know it, or not any more. Best treated like `Revoked`.
+    @std.Json(rename: "notMember") NotMember
+    /// An administrator took the access away, and this device knows it from the directory.
+    @std.Json(rename: "revoked") Revoked
+    /// An administrator had the tenant deleted from this device, and that is done.
+    @std.Json(rename: "wiped") Wiped
+    /// Deleting would lose changes that are only on this device.
+    @std.Json(rename: "onlyHere") OnlyHere
+    /// There is no such document, or nothing in it counts.
+    @std.Json(rename: "notFound") NotFound
+    /// The document was deleted.
+    @std.Json(rename: "deleted") Deleted
+    /// Something it needs has not been synced to this device yet.
+    @std.Json(rename: "notHereYet") NotHereYet
+    /// Too large for this device or for the server.
+    @std.Json(rename: "tooLarge") TooLarge
+    /// A newer version of the program wrote the data.
+    @std.Json(rename: "updateNeeded") UpdateNeeded
+    /// A file is damaged, or encrypted with another key.
+    @std.Json(rename: "damaged") Damaged
+    /// A file of this device cannot be read or written, for example because the disk is full.
+    @std.Json(rename: "storage") Storage
+    /// An invitation or a guest's link is not good any more, or the PIN is wrong, see `Failed.refused`.
+    @std.Json(rename: "linkRefused") LinkRefused
+    /// Coming back after the loss of all devices does not work like this.
+    @std.Json(rename: "recoveryRefused") RecoveryRefused
+    /// The call is wrong, for example a query or a formula. It is for whoever writes the program.
+    @std.Json(rename: "invalid") Invalid
+    /// A mistake in MindooDB.
+    @std.Json(rename: "bug") Bug
+    /// Anything else.
+    @std.Json(rename: "other") Other
+}
+/// The library of an app can be newer than this.
+priv fn kind_of(name: str) -> ErrorKind { std.json.decode<ErrorKind>(q(name)) catch { _ => .Other } }
+
 /// What MindooDB says when something does not work.
 @derive(Eq, Show, std.Json)
 pub struct Failed {
     pub why: str
     /// Only of what a guest does with a link: the PIN was wrong, or the link does not work any more.
     pub refused: Option<GuestRefused> = .None
+    pub kind: ErrorKind = .Other
+    /// With `.RateLimited`: how many seconds the server wants to be left alone, if it said so.
+    pub retry_after: Option<f64> = .None
 }
 
 @derive(std.Json)
-struct Reply { @std.Json(raw) ok: str = "null", error: str = "", refused: Option<GuestRefused> = .None }
+struct Reply { @std.Json(raw) ok: str = "null", error: str = "", refused: Option<GuestRefused> = .None, kind: str = "", @std.Json(rename: "retryAfter") retry_after: Option<f64> = .None }
 
 /// The arguments for `v.call` and `cmds.call`.
 pub fn Ask.args<T>(a: Ask<T>) -> str { "[${a.json}]" }
@@ -28,7 +82,7 @@ pub fn Ask.args<T>(a: Ask<T>) -> str { "[${a.json}]" }
 /// Reads what came back.
 pub fn Ask.read<T: std.Json>(a: Ask<T>, reply: str) -> std.Result<T, Failed> {
     let r = std.json.decode<Reply>(reply) catch { e => return .Err(Failed { why: "MindooDB answered something strange: $e" }) }
-    if !r.error.is_empty() { return .Err(Failed { why: r.error, refused: r.refused }) }
+    if !r.error.is_empty() { return .Err(Failed { why: r.error, refused: r.refused, kind: kind_of(r.kind), retry_after: r.retry_after }) }
     .Ok(std.json.decode<T>(r.ok) catch { e => return .Err(Failed { why: "The answer is not what was expected: $e" }) })
 }
 

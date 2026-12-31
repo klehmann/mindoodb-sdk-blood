@@ -38,11 +38,13 @@ pub fn start<T>(ask: mindoodb.Ask<T>) -> u32 needs { Library } { Library.start(a
 pub enum Event {
     /// Something changed for what `watch` or `follow_server` gave this number.
     Changed { id: u32 }
+    /// Somebody sent this to what `Live.follow` gave this number.
+    Message { id: u32, message: mindoodb.LiveMessage }
     /// What `start` began is done, or failed.
     Done { id: u32, reply: str }
 }
 @derive(std.Json)
-struct Head { id: u32, changed: bool = false }
+struct Head { id: u32, changed: bool = false, message: Option<mindoodb.LiveMessage> = .None }
 
 /// Waits for the next event of any tenant. `.None` if nothing came in `wait_ms`. Other threads can go on meanwhile.
 pub fn next(wait_ms: u32) -> Option<Event> needs { Library } fails { mindoodb.Failed } {
@@ -51,5 +53,6 @@ pub fn next(wait_ms: u32) -> Option<Event> needs { Library } fails { mindoodb.Fa
     if size == 0 { return .None }
     let reply = received(size, room)?
     let head = std.json.decode<Head>(reply) catch { e => fail mindoodb.Failed { why: "MindooDB told something strange: $e" } }
+    if head.message is .Some(message) { return .Some(.Message { id: head.id, message: message.clone() }) }
     .Some(if head.changed { .Changed { id: head.id } } else { .Done { id: head.id, reply } })
 }

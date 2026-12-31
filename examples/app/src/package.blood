@@ -2,7 +2,7 @@ Package {
     name: "app"
     deps: [
         Dep { name: "native", source: .Path { path: "../.blood-native/native" } }
-        Dep { name: "mindoodb", source: .Git { url: "https://github.com/klehmann/mindoodb-sdk-blood", tag: "0.0.8", path: "mindoodb" } }
-        Dep { name: "shopping", source: .Git { url: "https://github.com/klehmann/mindoodb-sdk-blood", tag: "0.0.8", path: "examples/list" } }
+        Dep { name: "mindoodb", source: .Git { url: "https://github.com/klehmann/mindoodb-sdk-blood", tag: "0.0.9", path: "mindoodb" } }
+        Dep { name: "shopping", source: .Git { url: "https://github.com/klehmann/mindoodb-sdk-blood", tag: "0.0.9", path: "examples/list" } }
     ]
 }

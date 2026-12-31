@@ -24,7 +24,7 @@ test "a document is written, changed inside, found and deleted" {
     provide { std.sys.Host, mindoodb_direct.Library } {
         let dir = std.r#test.TempDir.with_prefix("mindoodb")?
         defer dir.close_quiet()
-        assert mindoodb_direct.Library.abi() == 3
+        assert mindoodb_direct.Library.abi() == 4
         let t = mindoodb.tenant(dir.join("tenant")?)
         assert mindoodb_direct.run(t.status())?.at() == .New
         let now = mindoodb_direct.run(t.create("Test", "Anna/Test", secret()))?
@@ -75,8 +75,13 @@ test "a long answer comes whole, and mistakes are told" {
         let long = std.text.repeat("abcdefghij", 5000)
         let id = mindoodb_direct.run(db.create(Line { name: long.clone() }))?
         assert mindoodb_direct.run(db.document<Line>(id))? == .Some(Line { name: long })
-        assert (try mindoodb_direct.run(db.query<Line>(mindoodb.Query { filter: .Some(mindoodb.filter("7")) }))).is_err()
-        assert (try mindoodb_direct.run(mindoodb.Ask<mindoodb.Done> { json: "{\"m\":\"panic\"}" })).is_err()
+        assert (try mindoodb_direct.run(db.query<Line>(mindoodb.Query { filter: .Some(mindoodb.filter("7")) }))) is .Err(e) && e.kind == .Invalid
+        let quiet = try { let _ = mindoodb_direct.run(t.sync())?; mindoodb.ErrorKind.Other } catch { e => e.kind }
+        assert quiet == .NoServer
+        // A mistake inside of the library names its place in the source.
+        let said = try { let _ = mindoodb_direct.run(mindoodb.Ask<mindoodb.Done> { json: "{\"m\":\"panic\"}" })?; "" } catch { e => "${e.kind} ${e.why}" }
+        assert said.contains("Bug")
+        assert said.contains("asked for (crates/blood/src/lib.rs:")
         assert (try mindoodb_direct.run(mindoodb.Ask<mindoodb.Done> { json: "no json" })).is_err()
         let _ = mindoodb_direct.run(t.close())?
         assert (try mindoodb_direct.run(t.invite())).is_err()
@@ -502,5 +507,78 @@ priv fn checked<T: std.Json>(ask: mindoodb.Ask<T>) -> T needs { mindoodb_direct.
             dbg("${e.why} $what")
             fail e
         }
+    }
+}
+
+/// Needs a server, such as that of bindings/blood/scripts/server.sh in mindoodb-rs, and MINDOODB_SERVER_URL, MINDOODB_SERVER_USER (the identity file) and MINDOODB_SERVER_PASSWORD.
+test "messages that nobody keeps are heard, and another device opens the key" {
+    provide { std.sys.Host, mindoodb_direct.Library } {
+        let url = std.sys.Env.var("MINDOODB_SERVER_URL") ?? ""
+        if url.is_empty() { return }
+        let dir = std.r#test.TempDir.with_prefix("mindoodb")?
+        defer dir.close_quiet()
+        let anna = made(dir)?
+        let identity = std.sys.Fs.read_text(std.sys.Env.var("MINDOODB_SERVER_USER") ?? "")?
+        assert (try mindoodb_direct.run(anna.database("chat").live().follow())) is .Err(e) && e.why.contains("no server is set")
+        let _ = mindoodb_direct.run(anna.publish(url, identity, std.sys.Env.var("MINDOODB_SERVER_PASSWORD") ?? ""))?
+
+        // Another device of hers.
+        let tablet = mindoodb.tenant(dir.join("tablet")?)
+        let request = mindoodb_direct.run(tablet.request_to_join("Anna/Test", "Tablet", secret()))?.request
+        let _ = mindoodb_direct.run(anna.add_own_device(request))?
+        assert mindoodb_direct.run(tablet.enter(secret(), url))?.at() == .Open
+
+        let here = tablet.database("chat").live()
+        let live = anna.database("chat").live()
+        let listening = mindoodb_direct.run(here.follow())?
+        // It takes a moment until the server knows who listens.
+        let heard: Option<mindoodb.LiveMessage> = .None
+        for _ in 0..20 {
+            let _ = mindoodb_direct.run(live.send("typing", Line { name: "lobby \"1\"" }))?
+            if mindoodb_direct.next(500)? is .Some(.Message { id, message }) {
+                assert id == listening
+                heard = .Some(message.clone())
+                break
+            }
+        }
+        let .Some(message) = heard else { assert false; return }
+        assert message.from == "cn=Anna/o=Test" && message.kind == "typing" && message.at > 0
+        assert message.read<Line>() == .Ok(Line { name: "lobby \"1\"" })
+        assert message.read<Film>().is_err()
+        // What sends does not hear itself, and with a key only those who have it hear.
+        let own = mindoodb_direct.run(live.follow())?
+        let _ = mindoodb_direct.run(live.send("typing", 1u64))?
+        let .Some(.Message { id: second, message: number }) = mindoodb_direct.next(5000)? else { assert false; return }
+        assert second == listening && number.data == "1"
+        let _ = mindoodb_direct.run(mindoodb.stop(own))?
+        let _ = mindoodb_direct.run(mindoodb.stop(listening))?
+        let _ = mindoodb_direct.run(live.send("typing", 2u64))?
+        assert mindoodb_direct.next(500)? == .None
+        assert (try mindoodb_direct.run(live.send("", 2u64))).is_err()
+
+        // The key of the administrator, which the tablet asks for.
+        let _ = mindoodb_direct.run(anna.admin_key().share())?
+        let _ = mindoodb_direct.run(tablet.sync([]))?
+        assert mindoodb_direct.run(tablet.admin_key().state())?.access == .Locked
+        assert mindoodb_direct.run(tablet.admin_key().ask_and_wait("Nobody looks", 1))?.access == .Asked
+        let waiting = tablet.admin_key().ask_and_wait("Let Ben in", 60)
+        let started = mindoodb_direct.start(waiting)
+        let answered = false
+        for _ in 0..50 {
+            if answered { break }
+            let _ = mindoodb_direct.run(anna.sync([]))?
+            for r in mindoodb_direct.run(anna.admin_key().requests())? {
+                if r.reason != "Let Ben in" { continue }
+                assert r.device == "Tablet"
+                let _ = mindoodb_direct.run(anna.admin_key().answer(r, true))?
+                answered = true
+            }
+        }
+        let .Some(.Done { id, reply }) = mindoodb_direct.next(30000)? else { assert false; return }
+        assert id == started
+        let .Ok(state) = waiting.read(reply) else { assert false; return }
+        assert state.access == .Open && state.open_until.is_some()
+        let _ = mindoodb_direct.run(tablet.close())?
+        let _ = mindoodb_direct.run(anna.close())?
     }
 }

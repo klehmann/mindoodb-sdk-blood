@@ -54,6 +54,12 @@ pub fn AdminKey.share(k: AdminKey, devices: Option<Vec<MemberDevice>> = .None) -
 }
 /// Asks the other devices of the person to open it here. After a `sync` there and one here, `state` has the answer.
 pub fn AdminKey.ask(k: AdminKey, reason: str) -> Ask<Done> { k.tenant.arrange("askForAdminKey", ",\"reason\":${q(reason)}") }
+/// The same, and waits for the answer, for at most so many seconds: nobody can answer after ten minutes. No `sync` is needed here. `access` is `.Open` if
+/// the person agreed, `.Refused` if not, and `.Asked` if nobody has answered. The other device has to learn of it, see `requests`. A program that
+/// has something else to do meanwhile takes `mindoodb_direct.start`.
+pub fn AdminKey.ask_and_wait(k: AdminKey, reason: str, seconds: u64 = 600) -> Ask<AdminKeyState> {
+    k.tenant.ask("ask_for_admin_key_and_wait", ",\"reason\":${q(reason)},\"seconds\":$seconds")
+}
 /// Opens it with the printed code.
 pub fn AdminKey.open(k: AdminKey, code: str) -> Ask<Done> { k.tenant.arrange("openAdminKey", ",\"code\":${q(code)}") }
 /// Before the few minutes are over.
